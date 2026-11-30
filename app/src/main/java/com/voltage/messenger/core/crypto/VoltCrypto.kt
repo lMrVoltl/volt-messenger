@@ -23,22 +23,31 @@ class EncryptedChannel(
     private val output: DataOutputStream,
     val sessionEmojis: String
 ) {
+    private val encCipher = Cipher.getInstance("AES/GCM/NoPadding")
+    private val decCipher = Cipher.getInstance("AES/GCM/NoPadding")
+    private val txIvBuf = ByteBuffer.allocate(12)
+    private val rxIvBuf = ByteBuffer.allocate(12)
     private var txSeq = 0L
     private var rxSeq = 0L
 
-    private fun buildIv(salt: ByteArray, seq: Long): ByteArray {
-        val buf = ByteBuffer.allocate(12)
-        buf.put(salt, 0, 4)
-        buf.putLong(seq)
-        return buf.array()
+    private fun nextTxIv(): ByteArray {
+        txIvBuf.clear()
+        txIvBuf.put(txSalt, 0, 4)
+        txIvBuf.putLong(txSeq++)
+        return txIvBuf.array()
+    }
+
+    private fun nextRxIv(): ByteArray {
+        rxIvBuf.clear()
+        rxIvBuf.put(rxSalt, 0, 4)
+        rxIvBuf.putLong(rxSeq++)
+        return rxIvBuf.array()
     }
 
     @Synchronized
     fun writeFrame(plain: ByteArray, length: Int = plain.size) {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val iv = buildIv(txSalt, txSeq++)
-        cipher.init(Cipher.ENCRYPT_MODE, aesKey, GCMParameterSpec(128, iv))
-        val encrypted = cipher.doFinal(plain, 0, length)
+        encCipher.init(Cipher.ENCRYPT_MODE, aesKey, GCMParameterSpec(128, nextTxIv()))
+        val encrypted = encCipher.doFinal(plain, 0, length)
         output.writeInt(encrypted.size)
         output.write(encrypted)
     }
@@ -48,15 +57,13 @@ class EncryptedChannel(
         output.flush()
     }
 
-    fun readFrame(maxSize: Int = 1024 * 1024): ByteArray {
+    fun readFrame(maxSize: Int = 2 * 1024 * 1024): ByteArray {
         val len = input.readInt()
         if (len <= 0 || len > maxSize) throw IOException("Invalid encrypted frame size: $len")
         val encrypted = ByteArray(len)
         input.readFully(encrypted)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val iv = buildIv(rxSalt, rxSeq++)
-        cipher.init(Cipher.DECRYPT_MODE, aesKey, GCMParameterSpec(128, iv))
-        return cipher.doFinal(encrypted)
+        decCipher.init(Cipher.DECRYPT_MODE, aesKey, GCMParameterSpec(128, nextRxIv()))
+        return decCipher.doFinal(encrypted)
     }
 }
 

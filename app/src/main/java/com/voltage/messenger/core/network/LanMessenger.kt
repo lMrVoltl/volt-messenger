@@ -299,17 +299,9 @@ class LanMessenger(
                 socket.tcpNoDelay = true
                 socket.connect(InetSocketAddress(peer.host, peer.port), 3000)
                 val ch = VoltCrypto.handshake(DataInputStream(BufferedInputStream(socket.getInputStream(), 32768)), DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 32768)), true)
-                val header = JSONObject()
-                    .put("type", "poll")
-                    .put("msgId", messageId)
-                    .put("peerId", shortId)
-                    .put("senderName", myNickname)
-                    .put("serverName", myServerName)
-                    .put("question", poll.question)
-                    .put("options", JSONArray().apply { poll.options.forEach { put(it) } })
-                    .put("isAnonymous", poll.isAnonymous)
-                    .put("allowsMultiple", poll.allowsMultiple)
-                    .put("ts", System.currentTimeMillis())
+                val header = JSONObject().put("type", "poll").put("msgId", messageId).put("peerId", shortId).put("senderName", myNickname).put("serverName", myServerName)
+                    .put("question", poll.question).put("options", JSONArray().apply { poll.options.forEach { put(it) } })
+                    .put("isAnonymous", poll.isAnonymous).put("allowsMultiple", poll.allowsMultiple).put("ts", System.currentTimeMillis())
                 if (groupId != null) header.put("groupId", groupId)
                 if (groupName != null) header.put("groupName", groupName)
                 if (channelId != null) { header.put("channelId", channelId); header.put("channelName", channelName ?: "Канал"); header.put("channelOwnerId", shortId) }
@@ -349,46 +341,123 @@ class LanMessenger(
         } catch (_: Exception) { false }
     }
 
-    suspend fun sendFileMessage(peer: LanPeer, messageId: String, caption: String, attachment: AttachmentInfo, groupId: String? = null, groupName: String? = null, channelId: String? = null, channelName: String? = null, onProgress: (Float, Float) -> Unit): Boolean = withContext(Dispatchers.IO) {
-        return@withContext try {
-            val totalSize = when {
-                attachment.localPath.isNotEmpty() && File(attachment.localPath).exists() -> File(attachment.localPath).length()
-                attachment.sizeBytes > 0L -> attachment.sizeBytes
-                else -> 0L
-            }
-            Socket().use { socket ->
-                socket.tcpNoDelay = true; socket.sendBufferSize = 512 * 1024
-                socket.connect(InetSocketAddress(peer.host, peer.port), 4000)
-                val ch = VoltCrypto.handshake(DataInputStream(BufferedInputStream(socket.getInputStream(), 65536)), DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 256 * 1024)), true)
-                val header = JSONObject().put("type", "file").put("msgId", messageId).put("peerId", shortId).put("senderName", myNickname).put("serverName", myServerName).put("text", caption).put("fileName", attachment.name).put("mimeType", attachment.mimeType).put("fileSize", totalSize).put("isVoice", attachment.isVoice).put("durationSec", attachment.durationSec).put("ts", System.currentTimeMillis())
-                if (groupId != null) header.put("groupId", groupId)
-                if (groupName != null) header.put("groupName", groupName)
-                if (channelId != null) { header.put("channelId", channelId); header.put("channelName", channelName ?: "Канал"); header.put("channelOwnerId", shortId) }
-                ch.writeFrame(header.toString().toByteArray(Charsets.UTF_8)); ch.flush()
+    // Быстрая передача 512 КБ чанками + автодокачка (до 3 попыток) + Foreground Service
+    suspend fun sendFileMessage(
+        peer: LanPeer,
+        messageId: String,
+        caption: String,
+        attachment: AttachmentInfo,
+        groupId: String? = null,
+        groupName: String? = null,
+        channelId: String? = null,
+        channelName: String? = null,
+        onProgress: (Float, Float) -> Unit
+    ): Boolean = withContext(Dispatchers.IO) {
+        val totalSize = when {
+            attachment.localPath.isNotEmpty() && File(attachment.localPath).exists() -> File(attachment.localPath).length()
+            attachment.sizeBytes > 0L -> attachment.sizeBytes
+            else -> 0L
+        }
 
-                val stream = if (attachment.localPath.isNotEmpty() && File(attachment.localPath).exists()) FileInputStream(attachment.localPath)
-                else context.contentResolver.openInputStream(Uri.parse(attachment.uriString ?: return@withContext false)) ?: return@withContext false
+        TransferService.begin(context, "Отправка: ${attachment.name}")
+        try {
+            for (attempt in 1..3) {
+                val ok = try {
+                    Socket().use { socket ->
+                        socket.tcpNoDelay = false
+                        socket.sendBufferSize = 1024 * 1024
+                        socket.connect(InetSocketAddress(peer.host, peer.port), 5000)
 
-                stream.use { fileIn ->
-                    val buffer = ByteArray(256 * 1024)
-                    var sent = 0L; val startMs = System.currentTimeMillis(); var lastReportMs = 0L
-                    while (true) {
-                        val read = fileIn.read(buffer)
-                        if (read <= 0) break
-                        ch.writeFrame(buffer, read); sent += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastReportMs >= 120L) {
-                            val mbps = (sent / (1024f * 1024f)) / (((now - startMs).coerceAtLeast(1L)) / 1000f)
-                            onProgress(if (totalSize > 0L) (sent.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f) else 0.5f, mbps)
-                            lastReportMs = now
+                        val ch = VoltCrypto.handshake(
+                            DataInputStream(BufferedInputStream(socket.getInputStream(), 65536)),
+                            DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 512 * 1024)),
+                            isClient = true
+                        )
+
+                        val header = JSONObject()
+                            .put("type", "file")
+                            .put("msgId", messageId)
+                            .put("peerId", shortId)
+                            .put("senderName", myNickname)
+                            .put("serverName", myServerName)
+                            .put("text", caption)
+                            .put("fileName", attachment.name)
+                            .put("mimeType", attachment.mimeType)
+                            .put("fileSize", totalSize)
+                            .put("isVoice", attachment.isVoice)
+                            .put("durationSec", attachment.durationSec)
+                            .put("supportsResume", true)
+                            .put("ts", System.currentTimeMillis())
+                        if (groupId != null) header.put("groupId", groupId)
+                        if (groupName != null) header.put("groupName", groupName)
+                        if (channelId != null) { header.put("channelId", channelId); header.put("channelName", channelName ?: "Канал"); header.put("channelOwnerId", shortId) }
+
+                        ch.writeFrame(header.toString().toByteArray(Charsets.UTF_8))
+                        ch.flush()
+
+                        // Получаем offset от получателя для докачки
+                        val resumeResp = JSONObject(String(ch.readFrame(), Charsets.UTF_8))
+                        val offset = resumeResp.optLong("offset", 0L).coerceAtLeast(0L)
+
+                        val stream = if (attachment.localPath.isNotEmpty() && File(attachment.localPath).exists()) {
+                            FileInputStream(attachment.localPath)
+                        } else {
+                            context.contentResolver.openInputStream(Uri.parse(attachment.uriString ?: return@use false))
+                                ?: return@use false
                         }
+
+                        stream.use { fileIn ->
+                            val buffer = ByteArray(512 * 1024)
+                            var toSkip = offset
+                            while (toSkip > 0L) {
+                                val skipped = fileIn.skip(toSkip)
+                                if (skipped <= 0L) {
+                                    val r = fileIn.read(buffer, 0, minOf(buffer.size.toLong(), toSkip).toInt())
+                                    if (r <= 0) break
+                                    toSkip -= r
+                                } else {
+                                    toSkip -= skipped
+                                }
+                            }
+
+                            var sent = offset
+                            var sessionSent = 0L
+                            val startMs = System.currentTimeMillis()
+                            var lastReportMs = 0L
+
+                            while (true) {
+                                val read = fileIn.read(buffer)
+                                if (read <= 0) break
+                                ch.writeFrame(buffer, read)
+                                sent += read
+                                sessionSent += read
+
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportMs >= 160L) {
+                                    val mbps = (sessionSent / (1024f * 1024f)) / (((now - startMs).coerceAtLeast(1L)) / 1000f)
+                                    val frac = if (totalSize > 0L) (sent.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f) else 0.5f
+                                    onProgress(frac, mbps)
+                                    TransferService.update(context, "Отправка ${attachment.name} (${(frac * 100).toInt()}%)", (frac * 100).toInt())
+                                    lastReportMs = now
+                                }
+                            }
+                            ch.writeFrame(ByteArray(0), 0)
+                            ch.flush()
+                        }
+                        onProgress(1f, 0f)
+                        true
                     }
-                    ch.writeFrame(ByteArray(0), 0); ch.flush()
+                } catch (_: Exception) {
+                    false
                 }
-                onProgress(1f, 0f)
+
+                if (ok) return@withContext true
+                if (attempt < 3) delay(1500L)
             }
-            true
-        } catch (_: Exception) { false }
+            false
+        } finally {
+            TransferService.end(context)
+        }
     }
 
     fun startCall(peer: LanPeer) {
@@ -411,17 +480,28 @@ class LanMessenger(
     fun acceptIncomingCall() { incomingCallDecision?.complete(true) }
     fun declineIncomingCall() { incomingCallDecision?.complete(false); endCall() }
     fun toggleMute() { _callState.value = _callState.value.copy(isMuted = !_callState.value.isMuted) }
-    @Suppress("DEPRECATION") fun toggleSpeaker() {
+
+    @Suppress("DEPRECATION")
+    fun toggleSpeaker() {
         val next = !_callState.value.isSpeaker
         _callState.value = _callState.value.copy(isSpeaker = next)
-        try { val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager; am?.mode = AudioManager.MODE_IN_COMMUNICATION; am?.isSpeakerphoneOn = next } catch (_: Exception) {}
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.mode = AudioManager.MODE_IN_COMMUNICATION
+            am?.isSpeakerphoneOn = next
+        } catch (_: Exception) {}
     }
 
-    @Suppress("DEPRECATION") fun endCall() {
+    @Suppress("DEPRECATION")
+    fun endCall() {
         incomingCallDecision?.complete(false); incomingCallDecision = null
         try { activeCallSocket?.close() } catch (_: Exception) {}
         activeCallSocket = null
-        try { val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager; am?.mode = AudioManager.MODE_NORMAL; am?.isSpeakerphoneOn = false } catch (_: Exception) {}
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.mode = AudioManager.MODE_NORMAL
+            am?.isSpeakerphoneOn = false
+        } catch (_: Exception) {}
         _callState.value = LanCallState()
     }
 
@@ -461,8 +541,8 @@ class LanMessenger(
 
     private suspend fun handleIncomingTcp(client: Socket) {
         try {
-            client.tcpNoDelay = true; client.receiveBufferSize = 512 * 1024
-            val ch = VoltCrypto.handshake(DataInputStream(BufferedInputStream(client.getInputStream(), 256 * 1024)), DataOutputStream(BufferedOutputStream(client.getOutputStream(), 65536)), false)
+            client.receiveBufferSize = 1024 * 1024
+            val ch = VoltCrypto.handshake(DataInputStream(BufferedInputStream(client.getInputStream(), 512 * 1024)), DataOutputStream(BufferedOutputStream(client.getOutputStream(), 65536)), false)
             val headerJson = JSONObject(String(ch.readFrame(), Charsets.UTF_8))
             val type = headerJson.optString("type")
             val msgId = headerJson.optString("msgId").ifBlank { UUID.randomUUID().toString() }
@@ -525,29 +605,57 @@ class LanMessenger(
                     val expectedSize = headerJson.optLong("fileSize", 0L)
                     val isVoice = headerJson.optBoolean("isVoice", false)
                     val durationSec = headerJson.optInt("durationSec", 0)
-                    val outFile = storage.createIncomingFile(fileName)
-                    val baseAtt = AttachmentInfo(fileName, outFile.absolutePath, mimeType, expectedSize, isVoice = isVoice, durationSec = durationSec)
+                    val supportsResume = headerJson.optBoolean("supportsResume", false)
 
-                    onEvent(IncomingLanEvent(msgId, peerId, senderName, serverName, caption, ts, baseAtt, progress = 0f, speedMbps = 0f, groupId = groupId, groupName = groupName, channelId = channelId, channelName = channelName, channelOwnerId = channelOwnerId))
+                    val partFile = File(storage.attachmentsDir, "part_${msgId.replace(Regex("[^a-zA-Z0-9_-]"), "")}.tmp")
+                    val existingOffset = if (supportsResume && partFile.exists()) partFile.length() else 0L
 
-                    var received = 0L; val startMs = System.currentTimeMillis(); var lastReportMs = 0L
-                    FileOutputStream(outFile).use { fos ->
-                        while (true) {
-                            val chunk = ch.readFrame(maxSize = 2 * 1024 * 1024)
-                            if (chunk.isEmpty()) break
-                            fos.write(chunk); received += chunk.size
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportMs >= 140L) {
-                                val mbps = (received / (1024f * 1024f)) / (((now - startMs).coerceAtLeast(1L)) / 1000f)
-                                val frac = if (expectedSize > 0L) (received.toFloat() / expectedSize.toFloat()).coerceIn(0f, 0.99f) else 0.5f
-                                onEvent(IncomingLanEvent(msgId, peerId, senderName, serverName, caption, ts, baseAtt.copy(sizeBytes = maxOf(expectedSize, received)), progress = frac, speedMbps = mbps, groupId = groupId, groupName = groupName, channelId = channelId, channelName = channelName, channelOwnerId = channelOwnerId))
-                                lastReportMs = now
+                    if (supportsResume) {
+                        ch.writeFrame(JSONObject().put("offset", existingOffset).toString().toByteArray(Charsets.UTF_8))
+                        ch.flush()
+                    }
+
+                    val baseAtt = AttachmentInfo(fileName, partFile.absolutePath, mimeType, expectedSize, isVoice = isVoice, durationSec = durationSec)
+                    TransferService.begin(context, "Приём: $fileName")
+                    try {
+                        val initFrac = if (expectedSize > 0L) (existingOffset.toFloat() / expectedSize.toFloat()).coerceIn(0f, 0.99f) else 0f
+                        onEvent(IncomingLanEvent(msgId, peerId, senderName, serverName, caption, ts, baseAtt, progress = initFrac, speedMbps = 0f, groupId = groupId, groupName = groupName, channelId = channelId, channelName = channelName, channelOwnerId = channelOwnerId))
+
+                        var received = existingOffset
+                        var sessionReceived = 0L
+                        val startMs = System.currentTimeMillis()
+                        var lastReportMs = 0L
+
+                        FileOutputStream(partFile, existingOffset > 0L).use { fos ->
+                            while (true) {
+                                val chunk = ch.readFrame(maxSize = 2 * 1024 * 1024)
+                                if (chunk.isEmpty()) break
+                                fos.write(chunk)
+                                received += chunk.size
+                                sessionReceived += chunk.size
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportMs >= 160L) {
+                                    val mbps = (sessionReceived / (1024f * 1024f)) / (((now - startMs).coerceAtLeast(1L)) / 1000f)
+                                    val frac = if (expectedSize > 0L) (received.toFloat() / expectedSize.toFloat()).coerceIn(0f, 0.99f) else 0.5f
+                                    onEvent(IncomingLanEvent(msgId, peerId, senderName, serverName, caption, ts, baseAtt.copy(sizeBytes = maxOf(expectedSize, received)), progress = frac, speedMbps = mbps, groupId = groupId, groupName = groupName, channelId = channelId, channelName = channelName, channelOwnerId = channelOwnerId))
+                                    TransferService.update(context, "Приём $fileName (${(frac * 100).toInt()}%)", (frac * 100).toInt())
+                                    lastReportMs = now
+                                }
                             }
                         }
+
+                        val finalFile = storage.createIncomingFile(fileName)
+                        if (!partFile.renameTo(finalFile)) {
+                            partFile.copyTo(finalFile, overwrite = true)
+                            partFile.delete()
+                        }
+
+                        if (!isVoice) storage.exportToPublicDownloads(finalFile, fileName, mimeType)
+                        onEvent(IncomingLanEvent(msgId, peerId, senderName, serverName, caption, ts, baseAtt.copy(localPath = finalFile.absolutePath, sizeBytes = finalFile.length()), progress = null, speedMbps = null, groupId = groupId, groupName = groupName, channelId = channelId, channelName = channelName, channelOwnerId = channelOwnerId))
+                    } finally {
+                        TransferService.end(context)
+                        client.close()
                     }
-                    if (!isVoice) storage.exportToPublicDownloads(outFile, fileName, mimeType)
-                    onEvent(IncomingLanEvent(msgId, peerId, senderName, serverName, caption, ts, baseAtt.copy(sizeBytes = outFile.length()), progress = null, speedMbps = null, groupId = groupId, groupName = groupName, channelId = channelId, channelName = channelName, channelOwnerId = channelOwnerId))
-                    client.close()
                 }
 
                 "call_audio" -> {

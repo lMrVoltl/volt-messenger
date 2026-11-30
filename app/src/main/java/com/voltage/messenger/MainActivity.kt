@@ -49,6 +49,7 @@ import com.voltage.messenger.core.ai.VoltAiStatus
 import com.voltage.messenger.core.media.VoiceAudioManager
 import com.voltage.messenger.core.network.IncomingLanEvent
 import com.voltage.messenger.core.network.LanMessenger
+import com.voltage.messenger.core.network.NotificationHelper
 import com.voltage.messenger.core.network.RelayClient
 import com.voltage.messenger.core.network.RelayConnectionState
 import com.voltage.messenger.core.storage.ChatStorage
@@ -142,9 +143,18 @@ fun VoltMessengerApp(
     val fingerprint = remember { storage.getKeyFingerprintEmojis() }
 
     var route by remember { mutableStateOf<AppRoute>(AppRoute.List) }
+    var isAppInForeground by remember { mutableStateOf(true) }
     var aiStatus by remember { mutableStateOf(VoltAiStatus.CHECKING) }
     var isAiGenerating by remember { mutableStateOf(false) }
     var aiJob by remember { mutableStateOf<Job?>(null) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!granted) notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val initialPins = remember { storage.loadPins() }
     var pinnedChats by remember {
@@ -233,15 +243,29 @@ fun VoltMessengerApp(
             when {
                 ev.reactionEmoji != null -> applyRemoteReaction(chatId, ev.messageId, ev.reactionEmoji, ev.reactionDelta)
                 ev.pollVoteOption != null -> applyRemotePollVote(chatId, ev.messageId, ev.pollVoteOption, ev.pollVoteDelta)
-                else -> upsertMessage(
-                    chatId = chatId,
-                    msg = ChatMessage(
-                        id = ev.messageId, chatId = chatId, senderName = ev.senderName, text = ev.text,
-                        isFromMe = false, timestamp = ev.timestamp, attachment = ev.attachment, poll = ev.poll,
-                        transferProgress = ev.progress, transferSpeedMbps = ev.speedMbps, isEncrypted = ev.isEncrypted
-                    ),
-                    preserveIfExists = true
-                )
+                else -> {
+                    upsertMessage(
+                        chatId = chatId,
+                        msg = ChatMessage(
+                            id = ev.messageId, chatId = chatId, senderName = ev.senderName, text = ev.text,
+                            isFromMe = false, timestamp = ev.timestamp, attachment = ev.attachment, poll = ev.poll,
+                            transferProgress = ev.progress, transferSpeedMbps = ev.speedMbps, isEncrypted = ev.isEncrypted
+                        ),
+                        preserveIfExists = true
+                    )
+                    if (!isAppInForeground && ev.progress == null) {
+                        val preview = when {
+                            ev.poll != null -> "📊 ${ev.poll.question}"
+                            ev.attachment?.isVoice == true -> "🎤 Голосовое сообщение"
+                            ev.attachment != null -> "📎 ${ev.attachment.name}"
+                            else -> ev.text
+                        }
+                        if (preview.isNotBlank()) {
+                            val title = ev.channelName ?: ev.groupName ?: ev.senderName
+                            NotificationHelper.showMessage(context, chatId, title, preview)
+                        }
+                    }
+                }
             }
         }
     }
@@ -264,7 +288,7 @@ fun VoltMessengerApp(
     }
 
     val relayClient = remember {
-        RelayClient(storage, myShortId, nickname, serverName, onEvent = { handleIncomingNetworkEvent(it) })
+        RelayClient(context, storage, myShortId, nickname, serverName, onEvent = { handleIncomingNetworkEvent(it) })
     }
 
     val lanPeers by lanMessenger.peers.collectAsState()
@@ -292,7 +316,14 @@ fun VoltMessengerApp(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) scope.launch { aiStatus = VoltAiClient.checkStatus(context) }
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isAppInForeground = true
+                    scope.launch { aiStatus = VoltAiClient.checkStatus(context) }
+                }
+                Lifecycle.Event.ON_PAUSE -> isAppInForeground = false
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -326,8 +357,6 @@ fun VoltMessengerApp(
             }
 
             val addedIds = mutableSetOf<String>()
-
-            // 1. Устройства рядом по локальной сети (Wi-Fi / Точка доступа)
             lanPeers.forEachIndexed { idx, peer ->
                 val cid = "lan_${peer.id}"
                 addedIds.add(cid)
@@ -335,7 +364,6 @@ fun VoltMessengerApp(
                 add(ChatRoom(cid, peer.nickname, "Wi-Fi • ${peer.serverName}", ChatType.LOCAL_LAN, isOnline = true, isCloudOnline = alsoCloud, isPinned = cid in pinnedChats, unreadCount = unreadCounts[cid] ?: 0, avatarColorIndex = (idx + 2) % 3, peerHost = peer.host, peerPort = peer.port, serverName = peer.serverName))
             }
 
-            // 2. Пользователи онлайн через Cloudflare Relay (мобильный интернет / другой Wi-Fi)
             relayPeers.forEachIndexed { idx, rPeer ->
                 val cid = "lan_${rPeer.id}"
                 if (cid !in addedIds) {
@@ -344,7 +372,6 @@ fun VoltMessengerApp(
                 }
             }
 
-            // 3. Офлайн-чаты с историей (можно писать — уйдут в SQLite-буфер на Cloudflare)
             messagesByChat.keys.filter { it.startsWith("lan_") && it !in addedIds }.forEachIndexed { idx, cid ->
                 val pid = cid.removePrefix("lan_")
                 val meta = knownPeers[pid]
@@ -612,24 +639,31 @@ fun VoltMessengerApp(
                                     val pid = chat.id.removePrefix("lan_")
                                     val lanPeer = lanPeers.firstOrNull { it.id == pid }
                                     val msgId = UUID.randomUUID().toString()
-                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null && lanPeer != null) 0f else null, isEncrypted = true))
+                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true))
                                     scope.launch {
                                         if (attachment != null) {
                                             if (lanPeer != null) {
                                                 val ok = lanMessenger.sendFileMessage(lanPeer, msgId, text, attachment) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
                                                 updateTransferProgress(chat.id, msgId, null, null)
-                                                if (!ok) Toast.makeText(context, "Ошибка передачи файла", Toast.LENGTH_SHORT).show()
+                                                if (!ok) Toast.makeText(context, "Ошибка локальной передачи файла", Toast.LENGTH_SHORT).show()
+                                            } else if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED) {
+                                                if (attachment.sizeBytes > RelayClient.MAX_DIRECT_FILE_BYTES) {
+                                                    updateTransferProgress(chat.id, msgId, null, null)
+                                                    Toast.makeText(context, "Через интернет пока до 15 МБ. Большие файлы передавай по Wi-Fi.", Toast.LENGTH_LONG).show()
+                                                } else {
+                                                    val ok = relayClient.sendDirectFile(pid, msgId, text, attachment) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                                                    updateTransferProgress(chat.id, msgId, null, null)
+                                                    if (!ok) Toast.makeText(context, "Не удалось отправить файл через облако", Toast.LENGTH_SHORT).show()
+                                                }
                                             } else {
-                                                Toast.makeText(context, "Файлы и голосовые пока передаются напрямую в одной Wi-Fi сети", Toast.LENGTH_SHORT).show()
+                                                updateTransferProgress(chat.id, msgId, null, null)
+                                                Toast.makeText(context, "Нет связи ни по Wi-Fi, ни с облаком", Toast.LENGTH_SHORT).show()
                                             }
                                         } else {
                                             val sentLan = lanPeer != null && lanMessenger.sendTextMessage(lanPeer, msgId, text)
                                             if (!sentLan) {
-                                                if (themeConfig.relayEnabled) {
-                                                    relayClient.sendDirectText(pid, msgId, text)
-                                                } else {
-                                                    Toast.makeText(context, "Собеседник не в локальной сети, а облако выключено", Toast.LENGTH_SHORT).show()
-                                                }
+                                                if (themeConfig.relayEnabled) relayClient.sendDirectText(pid, msgId, text)
+                                                else Toast.makeText(context, "Собеседник не в локальной сети, а облако выключено", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     }
@@ -637,11 +671,14 @@ fun VoltMessengerApp(
                                 ChatType.GROUP_LAN -> {
                                     val groupId = chat.id.removePrefix("grp_")
                                     val msgId = UUID.randomUUID().toString()
-                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null && lanPeers.isNotEmpty()) 0f else null, isEncrypted = true))
+                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true))
                                     scope.launch {
                                         if (attachment != null) {
                                             lanPeers.forEach { peer ->
                                                 lanMessenger.sendFileMessage(peer, msgId, text, attachment, groupId = groupId, groupName = chat.title) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                                            }
+                                            if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED && attachment.sizeBytes <= RelayClient.MAX_ROOM_FILE_BYTES) {
+                                                relayClient.sendRoomFile(chat.id, chat.title, false, msgId, text, attachment) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
                                             }
                                             updateTransferProgress(chat.id, msgId, null, null)
                                         } else {
@@ -653,11 +690,14 @@ fun VoltMessengerApp(
                                 ChatType.CHANNEL_LAN -> {
                                     val chId = chat.id.removePrefix("ch_")
                                     val msgId = UUID.randomUUID().toString()
-                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = chat.title, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null && lanPeers.isNotEmpty()) 0f else null, isEncrypted = true))
+                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = chat.title, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true))
                                     scope.launch {
                                         if (attachment != null) {
                                             lanPeers.forEach { peer ->
                                                 lanMessenger.sendFileMessage(peer, msgId, text, attachment, channelId = chId, channelName = chat.title) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                                            }
+                                            if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED && attachment.sizeBytes <= RelayClient.MAX_ROOM_FILE_BYTES) {
+                                                relayClient.sendRoomFile(chat.id, chat.title, true, msgId, text, attachment) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
                                             }
                                             updateTransferProgress(chat.id, msgId, null, null)
                                         } else {

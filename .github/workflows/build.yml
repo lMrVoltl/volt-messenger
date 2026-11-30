@@ -30,7 +30,7 @@ jobs:
           fi
           echo "$KEYSTORE_B64" | base64 --decode > app/volt-signing.p12
           ls -lh app/volt-signing.p12
-          keytool -list -v -keystore app/volt-signing.p12 -storetype PKCS12 -storepass voltpass123 | grep "SHA256:"
+          keytool -list -v -keystore app/volt-signing.p12 -storetype PKCS12 -storepass voltpass123 | grep -i "SHA256" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -50,6 +50,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Volt Messenger v0.8.${{ github.run_number }}
-          body: Постоянная подпись (build ${{ github.run_number }})
+          name: Volt Messenger v0.9.${{ github.run_number }}
+          body: Быстрые файлы с докачкой, Foreground Service, файлы и голосовые через интернет — build ${{ github.run_number }}
           files: app/build/outputs/apk/release/app-release.apk
