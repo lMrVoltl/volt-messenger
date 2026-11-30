@@ -24,9 +24,13 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.VOLT_KEYSTORE_B64 }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > app/volt-signing.p12
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "ERROR: VOLT_KEYSTORE_B64 is empty!"
+            exit 1
           fi
+          echo "$KEYSTORE_B64" | base64 --decode > app/volt-signing.p12
+          ls -lh app/volt-signing.p12
+          keytool -list -v -keystore app/volt-signing.p12 -storetype PKCS12 -storepass voltpass123 | grep "SHA256:"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -47,5 +51,5 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Volt Messenger v0.8.${{ github.run_number }}
-          body: Гибридный режим (Cloudflare Relay + локальный P2P) — build ${{ github.run_number }}
+          body: Постоянная подпись (build ${{ github.run_number }})
           files: app/build/outputs/apk/release/app-release.apk

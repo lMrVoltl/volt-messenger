@@ -20,13 +20,10 @@ android {
 
     signingConfigs {
         create("voltRelease") {
-            val ks = file("volt-signing.p12")
-            if (ks.exists()) {
-                storeFile = ks
-                storePassword = "voltpass123"
-                keyAlias = "voltkey"
-                keyPassword = "voltpass123"
-            }
+            storeFile = file("volt-signing.p12")
+            storePassword = "voltpass123"
+            keyAlias = "voltkey"
+            keyPassword = "voltpass123"
         }
     }
 
@@ -35,11 +32,7 @@ android {
             isDebuggable = false
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = if (file("volt-signing.p12").exists()) {
-                signingConfigs.getByName("voltRelease")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("voltRelease")
         }
     }
 
