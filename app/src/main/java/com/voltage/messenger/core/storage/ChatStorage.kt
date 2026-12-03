@@ -74,7 +74,22 @@ class ChatStorage(private val context: Context) {
             aiSystemPrompt = prefs.getString("ai_system_prompt", DEFAULT_AI_SYSTEM_PROMPT) ?: DEFAULT_AI_SYSTEM_PROMPT,
             aiControlEnabled = prefs.getBoolean("ai_control_enabled", true),
             relayEnabled = prefs.getBoolean("relay_v2_enabled", true),
-            relayUrl = prefs.getString("relay_v2_url", DEFAULT_RELAY_URL)?.ifBlank { DEFAULT_RELAY_URL } ?: DEFAULT_RELAY_URL
+            relayUrl = prefs.getString("relay_v2_url", DEFAULT_RELAY_URL)?.ifBlank { DEFAULT_RELAY_URL } ?: DEFAULT_RELAY_URL,
+            bubbleGradient = prefs.getInt("bubble_gradient", 1),
+            fontFamilyPreset = prefs.getInt("font_family_preset", 0),
+            fontScale = prefs.getFloat("font_scale", 1.0f).coerceIn(0.85f, 1.25f),
+            blurEnabled = prefs.getBoolean("blur_enabled", true),
+            blurIntensity = prefs.getFloat("blur_intensity", 0.65f).coerceIn(0.2f, 1.0f),
+            animationSpeed = prefs.getFloat("animation_speed", 1.0f).coerceIn(0.65f, 1.45f),
+            airdropEffectEnabled = prefs.getBoolean("airdrop_effect_enabled", true),
+            hapticsEnabled = prefs.getBoolean("haptics_enabled", true),
+            compactLandscapeScale = prefs.getFloat("compact_landscape_scale", 0.86f).coerceIn(0.76f, 0.96f),
+            sendByEnter = prefs.getBoolean("send_by_enter", false),
+            largeEmoji = prefs.getBoolean("large_emoji", true),
+            notificationsEnabled = prefs.getBoolean("notifications_enabled", true),
+            privateNotifications = prefs.getBoolean("private_notifications", false),
+            blockScreenshots = prefs.getBoolean("block_screenshots", false),
+            autoExportDownloads = prefs.getBoolean("auto_export_downloads", true)
         )
     }
 
@@ -88,7 +103,40 @@ class ChatStorage(private val context: Context) {
             .putBoolean("ai_control_enabled", cfg.aiControlEnabled)
             .putBoolean("relay_v2_enabled", cfg.relayEnabled)
             .putString("relay_v2_url", cfg.relayUrl.ifBlank { DEFAULT_RELAY_URL })
+            .putInt("bubble_gradient", cfg.bubbleGradient)
+            .putInt("font_family_preset", cfg.fontFamilyPreset)
+            .putFloat("font_scale", cfg.fontScale)
+            .putBoolean("blur_enabled", cfg.blurEnabled)
+            .putFloat("blur_intensity", cfg.blurIntensity)
+            .putFloat("animation_speed", cfg.animationSpeed)
+            .putBoolean("airdrop_effect_enabled", cfg.airdropEffectEnabled)
+            .putBoolean("haptics_enabled", cfg.hapticsEnabled)
+            .putFloat("compact_landscape_scale", cfg.compactLandscapeScale)
+            .putBoolean("send_by_enter", cfg.sendByEnter)
+            .putBoolean("large_emoji", cfg.largeEmoji)
+            .putBoolean("notifications_enabled", cfg.notificationsEnabled)
+            .putBoolean("private_notifications", cfg.privateNotifications)
+            .putBoolean("block_screenshots", cfg.blockScreenshots)
+            .putBoolean("auto_export_downloads", cfg.autoExportDownloads)
             .apply()
+    }
+
+    fun getStorageStats(): Pair<Long, Long> {
+        fun dirSize(dir: File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return dirSize(attachmentsDir) to dirSize(context.cacheDir)
+    }
+
+    fun clearCache(): Long {
+        var freed = 0L
+        context.cacheDir.walkTopDown().filter { it.isFile }.forEach { f ->
+            val len = f.length()
+            if (f.delete()) freed += len
+        }
+        attachmentsDir.listFiles()?.filter { it.name.endsWith(".tmp") }?.forEach { f ->
+            val len = f.length()
+            if (f.delete()) freed += len
+        }
+        return freed
     }
 
     fun getKeyFingerprintEmojis(seed: String = getDeviceId()): String {
@@ -132,6 +180,7 @@ class ChatStorage(private val context: Context) {
     }
 
     fun exportToPublicDownloads(sourceFile: File, displayName: String, mimeType: String) {
+        if (!prefs.getBoolean("auto_export_downloads", true)) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val folder = if (displayName.endsWith(".gguf", ignoreCase = true)) {
             Environment.DIRECTORY_DOWNLOADS + "/VoltModels"
@@ -285,7 +334,9 @@ class ChatStorage(private val context: Context) {
                             timeLabel = ChatMessage.formatTime(ts), isRead = o.optBoolean("isRead", true),
                             isMediaDemo = o.optBoolean("isMediaDemo", false), replyTo = reply, attachment = att,
                             poll = poll, isEncrypted = o.optBoolean("isEncrypted", false),
-                            reactions = reactionsMap, myReactions = myReactionsSet
+                            reactions = reactionsMap, myReactions = myReactionsSet,
+                            isEdited = o.optBoolean("isEdited", false),
+                            forwardedFrom = o.optString("forwardedFrom").ifBlank { null }
                         )
                     )
                 }
@@ -305,6 +356,8 @@ class ChatStorage(private val context: Context) {
                         .put("id", msg.id).put("senderName", msg.senderName).put("text", msg.text)
                         .put("isFromMe", msg.isFromMe).put("timestamp", msg.timestamp).put("isRead", msg.isRead)
                         .put("isMediaDemo", msg.isMediaDemo).put("isEncrypted", msg.isEncrypted)
+                        .put("isEdited", msg.isEdited)
+                    msg.forwardedFrom?.let { o.put("forwardedFrom", it) }
                     msg.replyTo?.let { o.put("replyTo", JSONObject().put("senderName", it.senderName).put("text", it.text)) }
                     msg.attachment?.let {
                         o.put("attachment", JSONObject().put("name", it.name).put("localPath", it.localPath).put("mimeType", it.mimeType).put("sizeBytes", it.sizeBytes).put("isVoice", it.isVoice).put("durationSec", it.durationSec))

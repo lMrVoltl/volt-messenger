@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val buildNum = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 9
+val buildNum = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 10
 
 android {
     namespace = "com.voltage.messenger"
@@ -15,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = buildNum
-        versionName = "0.9.$buildNum"
+        versionName = "1.0.$buildNum"
     }
 
     signingConfigs {

@@ -36,7 +36,22 @@ data class AppThemeConfig(
     val aiSystemPrompt: String = DEFAULT_AI_SYSTEM_PROMPT,
     val aiControlEnabled: Boolean = true,
     val relayEnabled: Boolean = true,
-    val relayUrl: String = DEFAULT_RELAY_URL
+    val relayUrl: String = DEFAULT_RELAY_URL,
+    val bubbleGradient: Int = 1,
+    val fontFamilyPreset: Int = 0,
+    val fontScale: Float = 1.0f,
+    val blurEnabled: Boolean = true,
+    val blurIntensity: Float = 0.65f,
+    val animationSpeed: Float = 1.0f,
+    val airdropEffectEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val compactLandscapeScale: Float = 0.86f,
+    val sendByEnter: Boolean = false,
+    val largeEmoji: Boolean = true,
+    val notificationsEnabled: Boolean = true,
+    val privateNotifications: Boolean = false,
+    val blockScreenshots: Boolean = false,
+    val autoExportDownloads: Boolean = true
 )
 
 @Immutable
@@ -116,7 +131,9 @@ data class ChatMessage(
     val transferSpeedMbps: Float? = null,
     val isEncrypted: Boolean = false,
     val reactions: Map<String, Int> = emptyMap(),
-    val myReactions: Set<String> = emptySet()
+    val myReactions: Set<String> = emptySet(),
+    val isEdited: Boolean = false,
+    val forwardedFrom: String? = null
 ) {
     companion object {
         private val timeFormat = ThreadLocal.withInitial {

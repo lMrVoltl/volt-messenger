@@ -1,36 +1,34 @@
 package com.voltage.messenger.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,97 +38,98 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VideoFile
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import com.voltage.messenger.core.ai.AiChatMessage
-import com.voltage.messenger.core.ai.VoltAiClient
 import com.voltage.messenger.core.ai.VoltAiStatus
 import com.voltage.messenger.core.media.VoicePlaybackState
 import com.voltage.messenger.model.AttachmentInfo
@@ -139,17 +138,19 @@ import com.voltage.messenger.model.ChatRoom
 import com.voltage.messenger.model.ChatType
 import com.voltage.messenger.model.PollData
 import com.voltage.messenger.model.ReplyPreview
-import com.voltage.messenger.ui.components.WavySeekBar
 import com.voltage.messenger.ui.theme.AppSurface
 import com.voltage.messenger.ui.theme.LocalThemeConfig
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.catch
+import com.voltage.messenger.ui.theme.chatWallpaperBrush
+import com.voltage.messenger.ui.theme.outgoingBubbleBrush
+import com.voltage.messenger.ui.theme.outgoingBubbleTextColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-
-private val QUICK_REACTIONS = listOf("👍", "❤️", "🔥", "😂", "⚡", "👀", "🤯")
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -161,322 +162,408 @@ fun ChatScreen(
     isAiGenerating: Boolean,
     voicePlayback: VoicePlaybackState,
     aiSystemPrompt: String,
+    showBackButton: Boolean = true,
+    availableForwardChats: List<ChatRoom> = emptyList(),
     onBack: () -> Unit,
-    onSendMessage: (text: String, replyTo: ReplyPreview?, attachment: AttachmentInfo?) -> Unit,
-    onSendPoll: (poll: PollData) -> Unit,
-    onVotePoll: (message: ChatMessage, optionIndex: Int) -> Unit,
-    onPickAttachmentMeta: (android.net.Uri) -> AttachmentInfo?,
+    onPickAttachmentMeta: (Uri) -> AttachmentInfo?,
     onStartVoiceRecord: () -> Boolean,
-    onStopVoiceRecord: (discard: Boolean) -> AttachmentInfo?,
-    onToggleVoicePlay: (messageId: String, filePath: String) -> Unit,
-    onSeekVoice: (messageId: String, progress: Float) -> Unit,
-    onToggleReaction: (message: ChatMessage, emoji: String) -> Unit,
-    onPinMessage: (messageId: String?) -> Unit,
+    onStopVoiceRecord: (Boolean) -> AttachmentInfo?,
+    onToggleVoicePlay: (String, String) -> Unit,
+    onSeekVoice: (String, Float) -> Unit,
+    onPinMessage: (String?) -> Unit,
+    onSendPoll: (PollData) -> Unit,
+    onVotePoll: (ChatMessage, Int) -> Unit,
+    onToggleReaction: (ChatMessage, String) -> Unit,
     onStartAudioCall: () -> Unit,
+    onSendMessage: (String, ReplyPreview?, AttachmentInfo?) -> Unit,
     onStopAi: () -> Unit,
     onDeleteMessage: (ChatMessage) -> Unit,
-    onOpenVoltAi: () -> Unit
+    onOpenVoltAi: () -> Unit,
+    onEditMessage: (ChatMessage, String) -> Unit = { _, _ -> },
+    onForwardMessage: (ChatMessage, String) -> Unit = { _, _ -> },
+    onAskAiAboutMessage: (ChatMessage) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val themeCfg = LocalThemeConfig.current
+    val cfg = LocalThemeConfig.current
+    val scheme = MaterialTheme.colorScheme
     val listState = rememberLazyListState()
-    val clipboard = LocalClipboardManager.current
 
-    var inputText by remember { mutableStateOf("") }
-    var replyingTo by remember { mutableStateOf<ReplyPreview?>(null) }
-    var pendingAttachment by remember { mutableStateOf<AttachmentInfo?>(null) }
-    var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    var aiPopupMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    var showVideoCallDialog by remember { mutableStateOf(false) }
-    var showAttachSheet by remember { mutableStateOf(false) }
-    var showCreatePollSheet by remember { mutableStateOf(false) }
-
+    var inputText by remember(chat.id) { mutableStateOf("") }
+    var pendingReply by remember(chat.id) { mutableStateOf<ReplyPreview?>(null) }
+    var editingMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
+    var pendingAttachment by remember(chat.id) { mutableStateOf<AttachmentInfo?>(null) }
     var isRecordingVoice by remember { mutableStateOf(false) }
-    var recordSeconds by remember { mutableIntStateOf(0) }
-    var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) pendingMicAction?.invoke()
-        else Toast.makeText(context, "Нужен доступ к микрофону", Toast.LENGTH_SHORT).show()
-        pendingMicAction = null
-    }
+    var isSearchOpen by remember(chat.id) { mutableStateOf(false) }
+    var searchQuery by remember(chat.id) { mutableStateOf("") }
 
-    fun withMicPermission(action: () -> Unit) {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (granted) action() else { pendingMicAction = action; micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
-    }
+    var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var forwardSource by remember { mutableStateOf<ChatMessage?>(null) }
+    var showPollDialog by remember { mutableStateOf(false) }
+    var fullScreenImagePath by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(isRecordingVoice) {
-        if (isRecordingVoice) {
-            recordSeconds = 0
-            while (isRecordingVoice) { delay(1000L); recordSeconds++ }
+    // AirDrop-анимация при отправке файла
+    var airdropCounter by remember { mutableIntStateOf(0) }
+    val airdropProgress = remember { Animatable(1f) }
+
+    LaunchedEffect(airdropCounter) {
+        if (airdropCounter > 0 && cfg.airdropEffectEnabled) {
+            if (cfg.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            airdropProgress.snapTo(0f)
+            airdropProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = (860 * cfg.animationSpeed).toInt().coerceIn(500, 1400),
+                    easing = FastOutSlowInEasing
+                )
+            )
         }
     }
 
-    val filePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val filteredMessages = remember(messages, searchQuery, isSearchOpen) {
+        if (!isSearchOpen || searchQuery.isBlank()) messages
+        else messages.filter {
+            it.text.contains(searchQuery, ignoreCase = true) ||
+                it.attachment?.name?.contains(searchQuery, ignoreCase = true) == true
+        }
+    }
+
+    LaunchedEffect(filteredMessages.size, chat.id) {
+        if (filteredMessages.isNotEmpty() && !isSearchOpen) {
+            listState.animateScrollToItem(filteredMessages.lastIndex)
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val info = onPickAttachmentMeta(uri)
-            if (info != null) pendingAttachment = info
-            else Toast.makeText(context, "Не удалось прочитать файл", Toast.LENGTH_SHORT).show()
+            onPickAttachmentMeta(uri)?.let { pendingAttachment = it }
         }
     }
 
-    fun openAttachmentFile(att: AttachmentInfo) {
-        if (att.isAiModel) {
-            Toast.makeText(context, "Модель сохранена в Загрузки/VoltModels — открой её в Volt AI", Toast.LENGTH_LONG).show()
-            return
-        }
-        try {
-            val file = File(att.localPath)
-            if (att.localPath.isEmpty() || !file.exists()) {
-                Toast.makeText(context, "Файл ещё передаётся или не сохранён локально", Toast.LENGTH_SHORT).show()
-                return
-            }
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, att.mimeType)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, "Открыть файл"))
-        } catch (_: Exception) {
-            Toast.makeText(context, "Нет приложения для открытия этого файла", Toast.LENGTH_SHORT).show()
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            isRecordingVoice = onStartVoiceRecord()
+        } else {
+            Toast.makeText(context, "Нужен доступ к микрофону", Toast.LENGTH_SHORT).show()
         }
     }
 
-    val reversedMessages = remember(messages) { messages.asReversed() }
-    val pinnedMessage = remember(messages, pinnedMessageId) { messages.firstOrNull { it.id == pinnedMessageId } }
     val canWrite = chat.type != ChatType.CHANNEL_LAN || chat.isChannelOwner
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(0)
-    }
-
-    val dynamicSubtitle = when (chat.type) {
-        ChatType.AI -> when {
-            isAiGenerating -> "печатает..."
-            aiStatus == VoltAiStatus.READY -> "локальный ИИ • управление активно"
-            aiStatus == VoltAiStatus.NOT_INSTALLED -> "установи приложение Volt AI"
-            else -> "сервер выключен • напиши «инструкция»"
+    fun triggerSend() {
+        val trimmed = inputText.trim()
+        val editTarget = editingMessage
+        if (editTarget != null) {
+            if (trimmed.isNotEmpty()) {
+                onEditMessage(editTarget, trimmed)
+            }
+            editingMessage = null
+            inputText = ""
+            return
         }
-        ChatType.LOCAL_LAN -> if (chat.isOnline) "🔒 E2EE • ${chat.serverName ?: "Volt"}" else "не в сети"
-        ChatType.GROUP_LAN -> chat.subtitle
-        ChatType.CHANNEL_LAN -> if (chat.isChannelOwner) "Твой канал • вещание в сеть" else "Локальный канал • подписчик"
-        ChatType.SAVED -> "облако на этом устройстве"
+        val att = pendingAttachment
+        if (trimmed.isEmpty() && att == null) return
+        if (att != null) airdropCounter++
+        onSendMessage(trimmed, pendingReply, att)
+        inputText = ""
+        pendingReply = null
+        pendingAttachment = null
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize().imePadding(),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
+    val airdropWave = if (airdropProgress.value < 0.999f) sin(airdropProgress.value * PI).toFloat() else 0f
+    val modalBlurDp = if (cfg.blurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        when {
+            fullScreenImagePath != null -> (14f * cfg.blurIntensity).dp
+            selectedMessage != null || forwardSource != null || showPollDialog -> (8f * cfg.blurIntensity).dp
+            airdropWave > 0.01f -> (3.5f * airdropWave * cfg.blurIntensity).dp
+            else -> 0.dp
+        }
+    } else 0.dp
 
-                    Box(
-                        modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val sc = 1f - 0.028f * airdropWave
+                    scaleX = sc
+                    scaleY = sc
+                }
+                .then(if (modalBlurDp > 0.dp) Modifier.blur(modalBlurDp) else Modifier)
+                .background(chatWallpaperBrush(cfg.wallpaperStyle, scheme))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // Шапка чата (Frosted Material You)
+            AppSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+                color = scheme.surfaceContainer
+            ) {
+                if (isSearchOpen) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        when (chat.type) {
-                            ChatType.AI -> Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
-                            ChatType.SAVED -> Icon(Icons.Rounded.Bookmark, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
-                            ChatType.GROUP_LAN -> Icon(Icons.Rounded.Group, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
-                            ChatType.CHANNEL_LAN -> Icon(Icons.Rounded.Campaign, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
-                            ChatType.LOCAL_LAN -> Text(chat.title.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        IconButton(onClick = { isSearchOpen = false; searchQuery = "" }) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Закрыть поиск")
                         }
-                    }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            text = dynamicSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isAiGenerating || (chat.type == ChatType.AI && aiStatus == VoltAiStatus.READY) || chat.isOnline) {
-                                MaterialTheme.colorScheme.primary
-                            } else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Поиск по чату...") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-
-                    if (chat.type == ChatType.LOCAL_LAN) {
-                        IconButton(enabled = chat.isOnline, onClick = { withMicPermission { onStartAudioCall() } }) {
-                            Icon(Icons.Rounded.Call, "Аудиозвонок")
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Очистить")
+                            }
                         }
-                        IconButton(enabled = chat.isOnline, onClick = { showVideoCallDialog = true }) {
-                            Icon(Icons.Rounded.Videocam, "Видеозвонок")
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (showBackButton) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                            }
+                        } else {
+                            Spacer(Modifier.width(12.dp))
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = chat.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (chat.type == ChatType.AI) {
+                                    if (isAiGenerating) "Volt AI печатает..." else aiStatus.title
+                                } else chat.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (chat.isOnline) scheme.primary else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        IconButton(onClick = { isSearchOpen = true }) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Поиск")
+                        }
+                        if (chat.type == ChatType.LOCAL_LAN && chat.peerHost != null) {
+                            IconButton(onClick = onStartAudioCall) {
+                                Icon(Icons.Rounded.Call, contentDescription = "Позвонить")
+                            }
+                        }
+                        if (chat.type == ChatType.AI) {
+                            IconButton(onClick = onOpenVoltAi) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Открыть Volt AI")
+                            }
+                        }
+                        if (canWrite && chat.type != ChatType.AI) {
+                            IconButton(onClick = { showPollDialog = true }) {
+                                Icon(Icons.Rounded.Poll, contentDescription = "Опрос")
+                            }
                         }
                     }
                 }
+            }
 
-                AnimatedVisibility(visible = pinnedMessage != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    pinnedMessage?.let { pin ->
-                        Column {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            // Закреплённое сообщение
+            val pinnedMsg = remember(messages, pinnedMessageId) { messages.firstOrNull { it.id == pinnedMessageId } }
+            AnimatedVisibility(visible = pinnedMsg != null) {
+                pinnedMsg?.let { pm ->
+                    AppSurface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .clickable {
+                                val idx = filteredMessages.indexOfFirst { it.id == pm.id }
+                                if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                            },
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.secondaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(16.dp), tint = scheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Закреплено • ${pm.senderName}", style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.SemiBold)
+                                Text(pm.text.ifBlank { pm.attachment?.name ?: pm.poll?.question ?: "Сообщение" }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { onPinMessage(null) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Открепить", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Лента сообщений
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filteredMessages, key = { it.id }) { msg ->
+                    SwipeableMessageBubble(
+                        message = msg,
+                        showSenderName = !msg.isFromMe && (chat.type == ChatType.GROUP_LAN || chat.type == ChatType.CHANNEL_LAN),
+                        voicePlayback = voicePlayback,
+                        onTap = { selectedMessage = msg },
+                        onSwipeReply = {
+                            if (cfg.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            editingMessage = null
+                            pendingReply = ReplyPreview(msg.senderName, msg.text.ifBlank { msg.attachment?.name ?: "Вложение" })
+                        },
+                        onToggleVoicePlay = onToggleVoicePlay,
+                        onSeekVoice = onSeekVoice,
+                        onVotePoll = { optIdx -> onVotePoll(msg, optIdx) },
+                        onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
+                        onOpenImage = { path -> fullScreenImagePath = path },
+                        onOpenFile = { att -> openAttachmentFile(context, att) }
+                    )
+                }
+            }
+
+            // Нижняя панель ввода
+            if (canWrite) {
+                AppSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                    color = scheme.surfaceContainer
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        // Панель ответа / редактирования / вложения
+                        val bannerTitle = when {
+                            editingMessage != null -> "Редактирование"
+                            pendingReply != null -> "Ответ: ${pendingReply?.senderName}"
+                            pendingAttachment != null -> "Файл: ${pendingAttachment?.name} (${pendingAttachment?.formattedSize()})"
+                            else -> null
+                        }
+                        val bannerBody = when {
+                            editingMessage != null -> editingMessage?.text.orEmpty()
+                            pendingReply != null -> pendingReply?.text.orEmpty()
+                            pendingAttachment != null -> "Готово к отправке"
+                            else -> null
+                        }
+                        if (bannerTitle != null) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        val idx = reversedMessages.indexOfFirst { it.id == pin.id }
-                                        if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    .padding(bottom = 6.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(scheme.primaryContainer.copy(alpha = 0.45f))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(modifier = Modifier.width(3.dp).height(30.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
-                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Закреплённое сообщение", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                                    val label = pin.poll?.let { "📊 ${it.question}" } ?: pin.text.ifBlank { pin.attachment?.name ?: "Вложение" }
-                                    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                IconButton(onClick = { onPinMessage(null) }, modifier = Modifier.size(28.dp)) {
-                                    Icon(Icons.Rounded.Close, "Открепить", modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            if (!canWrite) {
-                Box(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).navigationBarsPadding().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Campaign, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Канал • Голосуй в опросах и ставь реакции", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            } else {
-                Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding().animateContentSize(spring(dampingRatio = 0.88f, stiffness = 460f))) {
-                    AnimatedVisibility(visible = pendingAttachment != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        pendingAttachment?.let { att ->
-                            Row(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(attachmentIconFor(att), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(att.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val sub = when {
-                                        att.isAiModel -> "Модель Volt AI (.gguf) • ${att.formattedSize()}"
-                                        chat.type == ChatType.AI && att.isImage -> "Фото для анализа Volt AI • ${att.formattedSize()}"
-                                        else -> "Готов к отправке • ${att.formattedSize()}"
-                                    }
-                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { pendingAttachment = null }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Убрать", modifier = Modifier.size(18.dp)) }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = replyingTo != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        replyingTo?.let { reply ->
-                            Row(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.AutoMirrored.Rounded.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(reply.senderName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                                    Text(reply.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                IconButton(onClick = { replyingTo = null }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Отмена", modifier = Modifier.size(18.dp)) }
-                            }
-                        }
-                    }
-
-                    AnimatedContent(
-                        targetState = isRecordingVoice,
-                        transitionSpec = { (fadeIn(tween(160)) + scaleIn(initialScale = 0.96f)) togetherWith (fadeOut(tween(120)) + scaleOut(targetScale = 0.96f)) },
-                        label = "recordBarMorph"
-                    ) { recording ->
-                        if (recording) {
-                            val pulse = rememberInfiniteTransition(label = "recDot")
-                            val dotAlpha by pulse.animateFloat(1f, 0.25f, infiniteRepeatable(tween(550), RepeatMode.Reverse), label = "recAlpha")
-                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                AppSurface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)) {
-                                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(modifier = Modifier.size(10.dp).graphicsLayer { alpha = dotAlpha }.clip(CircleShape).background(Color(0xFFEF4444)))
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(String.format(Locale.US, "Запись %d:%02d", recordSeconds / 60, recordSeconds % 60), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                        TextButton(onClick = { onStopVoiceRecord(true); isRecordingVoice = false }) { Text("Отмена") }
+                                    Text(bannerTitle, style = MaterialTheme.typography.labelSmall, color = scheme.primary, fontWeight = FontWeight.SemiBold)
+                                    if (!bannerBody.isNullOrBlank()) {
+                                        Text(bannerBody, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        val voiceAtt = onStopVoiceRecord(false)
-                                        isRecordingVoice = false
-                                        if (voiceAtt != null) { onSendMessage("", replyingTo, voiceAtt); replyingTo = null }
-                                    },
-                                    modifier = Modifier.size(50.dp)
-                                ) { Icon(Icons.AutoMirrored.Rounded.Send, "Отправить голосовое") }
+                                IconButton(
+                                    onClick = { editingMessage = null; pendingReply = null; pendingAttachment = null },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Отмена", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+
+                        if (isRecordingVoice) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TextButton(onClick = { onStopVoiceRecord(true); isRecordingVoice = false }) {
+                                    Text("Отмена", color = scheme.error)
+                                }
+                                Text("🎤 Запись голосового...", color = scheme.primary, fontWeight = FontWeight.Medium)
+                                IconButton(onClick = {
+                                    val voiceAtt = onStopVoiceRecord(false)
+                                    isRecordingVoice = false
+                                    if (voiceAtt != null) {
+                                        airdropCounter++
+                                        onSendMessage("", pendingReply, voiceAtt)
+                                        pendingReply = null
+                                    }
+                                }) {
+                                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Отправить голосовое", tint = scheme.primary)
+                                }
                             }
                         } else {
-                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-                                AppSurface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                                    Row(modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = {
-                                            if (chat.type == ChatType.AI) filePickerLauncher.launch(arrayOf("*/*"))
-                                            else showAttachSheet = true
-                                        }) {
-                                            Icon(Icons.Rounded.AttachFile, "Вложение или опрос", tint = if (pendingAttachment != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                                    Icon(Icons.Rounded.AttachFile, contentDescription = "Прикрепить")
+                                }
+
+                                OutlinedTextField(
+                                    value = inputText,
+                                    onValueChange = { inputText = it },
+                                    placeholder = { Text(if (editingMessage != null) "Изменить сообщение..." else "Сообщение...") },
+                                    maxLines = 4,
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .onPreviewKeyEvent { ev ->
+                                            if (cfg.sendByEnter && ev.key == Key.Enter && ev.type == KeyEventType.KeyUp) {
+                                                triggerSend()
+                                                true
+                                            } else false
                                         }
-                                        Box(modifier = Modifier.weight(1f).padding(vertical = 10.dp)) {
-                                            if (inputText.isEmpty()) {
-                                                Text(
-                                                    text = when {
-                                                        pendingAttachment != null -> "Подпись..."
-                                                        chat.type == ChatType.CHANNEL_LAN -> "Новый пост в канал..."
-                                                        else -> "Сообщение"
-                                                    },
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            BasicTextField(
-                                                value = inputText,
-                                                onValueChange = { inputText = it },
-                                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                                maxLines = 5,
-                                                modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Spacer(Modifier.width(4.dp))
+
+                                when {
+                                    isAiGenerating && chat.type == ChatType.AI -> {
+                                        IconButton(onClick = onStopAi) {
+                                            Icon(Icons.Rounded.Stop, contentDescription = "Стоп", tint = scheme.error)
+                                        }
+                                    }
+                                    inputText.isNotBlank() || pendingAttachment != null || editingMessage != null -> {
+                                        IconButton(onClick = { triggerSend() }) {
+                                            Icon(
+                                                if (editingMessage != null) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.Send,
+                                                contentDescription = "Отправить",
+                                                tint = scheme.primary
                                             )
                                         }
                                     }
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                val canSend = inputText.isNotBlank() || pendingAttachment != null
-                                val buttonState = when {
-                                    chat.type == ChatType.AI && isAiGenerating -> 2
-                                    canSend -> 1
-                                    else -> 0
-                                }
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        when (buttonState) {
-                                            2 -> onStopAi()
-                                            1 -> { onSendMessage(inputText.trim(), replyingTo, pendingAttachment); inputText = ""; replyingTo = null; pendingAttachment = null }
-                                            else -> withMicPermission {
-                                                if (onStartVoiceRecord()) isRecordingVoice = true
-                                                else Toast.makeText(context, "Не удалось запустить запись", Toast.LENGTH_SHORT).show()
+                                    else -> {
+                                        IconButton(onClick = {
+                                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                                isRecordingVoice = onStartVoiceRecord()
+                                            } else {
+                                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                             }
-                                        }
-                                    },
-                                    modifier = Modifier.size(50.dp)
-                                ) {
-                                    AnimatedContent(
-                                        targetState = buttonState,
-                                        transitionSpec = { (scaleIn(initialScale = 0.7f, animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f)) + fadeIn(tween(130))) togetherWith (scaleOut(targetScale = 0.7f, animationSpec = tween(100)) + fadeOut(tween(100))) },
-                                        label = "sendMorph"
-                                    ) { state ->
-                                        when (state) {
-                                            2 -> Icon(Icons.Rounded.Stop, "Стоп")
-                                            1 -> Icon(Icons.AutoMirrored.Rounded.Send, "Отправить")
-                                            else -> Icon(Icons.Rounded.Mic, "Голосовое")
+                                        }) {
+                                            Icon(Icons.Rounded.Mic, contentDescription = "Голосовое")
                                         }
                                     }
                                 }
@@ -486,604 +573,405 @@ fun ChatScreen(
                 }
             }
         }
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            ChatWallpaperBackground(style = themeCfg.wallpaperStyle)
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (chat.type == ChatType.AI && (aiStatus == VoltAiStatus.NOT_INSTALLED || aiStatus == VoltAiStatus.SERVER_OFFLINE)) {
-                    AppSurface(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (aiStatus == VoltAiStatus.NOT_INSTALLED) "Установи приложение Volt AI и скачай хотя бы 1 модель" else "Включи локальный сервер в приложении Volt AI", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            if (aiStatus == VoltAiStatus.SERVER_OFFLINE) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                FilledTonalButton(onClick = onOpenVoltAi) { Text("Открыть") }
-                            }
-                        }
-                    }
+
+        // Глубокий AirDrop-эффект (радиальная световая волна)
+        if (airdropProgress.value < 0.999f && cfg.airdropEffectEnabled) {
+            val p = airdropProgress.value
+            val primaryColor = scheme.primary
+            val tertiaryColor = scheme.tertiary
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val origin = Offset(size.width * 0.5f, size.height * 0.90f)
+                val maxRadius = size.height * 1.28f
+                val r1 = maxRadius * p
+                val r2 = maxRadius * (p - 0.14f).coerceAtLeast(0f)
+                val fade = (1f - p).coerceIn(0f, 1f)
+                val rise = (p / 0.18f).coerceIn(0f, 1f)
+                val alpha = fade * rise
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryColor.copy(alpha = 0.34f * alpha),
+                            tertiaryColor.copy(alpha = 0.16f * alpha),
+                            Color.Transparent
+                        ),
+                        center = origin,
+                        radius = r1.coerceAtLeast(1f)
+                    ),
+                    radius = r1,
+                    center = origin
+                )
+                drawCircle(
+                    color = primaryColor.copy(alpha = 0.55f * alpha),
+                    radius = r1,
+                    center = origin,
+                    style = Stroke(width = (10f * fade + 2f).dp.toPx())
+                )
+                if (r2 > 0f) {
+                    drawCircle(
+                        color = tertiaryColor.copy(alpha = 0.38f * alpha),
+                        radius = r2,
+                        center = origin,
+                        style = Stroke(width = (5f * fade + 1f).dp.toPx())
+                    )
                 }
+            }
+        }
 
-                LazyColumn(
-                    state = listState,
-                    reverseLayout = true,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom)
-                ) {
-                    itemsIndexed(reversedMessages, key = { _, m -> m.id }) { index, msg ->
-                        val newerMsg = reversedMessages.getOrNull(index - 1)
-                        val olderMsg = reversedMessages.getOrNull(index + 1)
-                        val isLastInGroup = newerMsg == null || newerMsg.isFromMe != msg.isFromMe || newerMsg.senderName != msg.senderName
-                        val isFirstInGroup = olderMsg == null || olderMsg.isFromMe != msg.isFromMe || olderMsg.senderName != msg.senderName
-
-                        Box(
-                            modifier = Modifier
-                                .padding(top = if (isFirstInGroup) 6.dp else 0.dp, bottom = if (isLastInGroup) 2.dp else 0.dp)
-                                .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.88f, stiffness = 440f))
-                        ) {
-                            when {
-                                msg.poll != null -> PollMessageBubble(
-                                    message = msg,
-                                    poll = msg.poll,
-                                    cornerRadiusDp = themeCfg.bubbleRadius,
-                                    onVote = { optIdx -> onVotePoll(msg, optIdx) },
-                                    onHeaderTap = { selectedMessage = msg },
-                                    onReactionClick = { emoji -> onToggleReaction(msg, emoji) }
-                                )
-                                msg.attachment?.isVoice == true || msg.isMediaDemo -> WavyVoiceMessageBubble(
-                                    message = msg,
-                                    playback = voicePlayback,
-                                    onTogglePlay = { val p = msg.attachment?.localPath.orEmpty(); if (p.isNotEmpty()) onToggleVoicePlay(msg.id, p) },
-                                    onSeek = { frac -> onSeekVoice(msg.id, frac) },
-                                    onTap = { selectedMessage = msg }
-                                )
-                                else -> TelegramMessageBubble(
-                                    message = msg,
-                                    showSenderName = (chat.type == ChatType.GROUP_LAN || chat.type == ChatType.CHANNEL_LAN) && !msg.isFromMe && isFirstInGroup,
-                                    isFirstInGroup = isFirstInGroup,
-                                    isLastInGroup = isLastInGroup,
-                                    cornerRadiusDp = themeCfg.bubbleRadius,
-                                    onTap = { selectedMessage = msg },
-                                    onOpenAttachment = { openAttachmentFile(it) },
-                                    onReactionClick = { emoji -> onToggleReaction(msg, emoji) }
-                                )
-                            }
-                        }
-                    }
-
-                    item(key = "date_today") {
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            Box(modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f)).padding(horizontal = 12.dp, vertical = 4.dp)) {
-                                Text("Сегодня", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
+        // Полноэкранный просмотр фото с зумом
+        AnimatedVisibility(
+            visible = fullScreenImagePath != null,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(180))
+        ) {
+            fullScreenImagePath?.let { path ->
+                FullscreenImageViewer(path = path, onDismiss = { fullScreenImagePath = null })
             }
         }
     }
 
-    // Меню скрепки: Файл / Опрос
-    if (showAttachSheet) {
-        ModalBottomSheet(onDismissRequest = { showAttachSheet = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
-                ListItem(
-                    headlineContent = { Text("Файл, фото или модель .gguf") },
-                    supportingContent = { Text("Быстрая зашифрованная передача по сети") },
-                    leadingContent = { Icon(Icons.Rounded.AttachFile, null, tint = MaterialTheme.colorScheme.primary) },
-                    modifier = Modifier.clickable { showAttachSheet = false; filePickerLauncher.launch(arrayOf("*/*")) }
-                )
-                ListItem(
-                    headlineContent = { Text("Создать опрос") },
-                    supportingContent = { Text("Голосование как в Telegram с процентами") },
-                    leadingContent = { Icon(Icons.Rounded.Poll, null, tint = MaterialTheme.colorScheme.primary) },
-                    modifier = Modifier.clickable { showAttachSheet = false; showCreatePollSheet = true }
-                )
-            }
-        }
-    }
-
-    // Конструктор опроса
-    if (showCreatePollSheet) {
-        CreatePollSheet(
-            onDismiss = { showCreatePollSheet = false },
-            onCreate = { poll ->
-                showCreatePollSheet = false
-                onSendPoll(poll)
-            }
-        )
-    }
-
+    // Нижнее меню действий с сообщением
     selectedMessage?.let { msg ->
-        ModalBottomSheet(onDismissRequest = { selectedMessage = null }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+        ModalBottomSheet(onDismissRequest = { selectedMessage = null }) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).navigationBarsPadding()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    QUICK_REACTIONS.forEach { emoji ->
-                        val active = emoji in msg.myReactions
-                        Box(
-                            modifier = Modifier.size(40.dp).clip(CircleShape).background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent).clickable { onToggleReaction(msg, emoji); selectedMessage = null },
-                            contentAlignment = Alignment.Center
-                        ) { Text(emoji, style = MaterialTheme.typography.titleLarge) }
+                    listOf("❤️", "🔥", "👍", "😂", "😮", "😢").forEach { emoji ->
+                        Text(
+                            text = emoji,
+                            fontSize = 26.sp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    onToggleReaction(msg, emoji)
+                                    selectedMessage = null
+                                }
+                                .padding(8.dp)
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                msg.attachment?.takeIf { !it.isVoice && it.localPath.isNotEmpty() }?.let { att ->
-                    ListItem(
-                        headlineContent = { Text(if (att.isAiModel) "Где лежит модель?" else "Открыть файл") },
-                        supportingContent = { Text("${att.name} • ${att.formattedSize()}") },
-                        leadingContent = { Icon(Icons.Rounded.OpenInNew, null, tint = MaterialTheme.colorScheme.primary) },
-                        modifier = Modifier.clickable { selectedMessage = null; openAttachmentFile(att) }
-                    )
+                ActionSheetRow(Icons.AutoMirrored.Rounded.Reply, "Ответить") {
+                    editingMessage = null
+                    pendingReply = ReplyPreview(msg.senderName, msg.text.ifBlank { msg.attachment?.name ?: "Вложение" })
+                    selectedMessage = null
                 }
-                if (canWrite) {
-                    ListItem(
-                        headlineContent = { Text("Ответить") },
-                        leadingContent = { Icon(Icons.AutoMirrored.Rounded.Reply, null) },
-                        modifier = Modifier.clickable {
-                            val preview = msg.poll?.let { "📊 ${it.question}" } ?: msg.text.ifBlank { msg.attachment?.name ?: "Вложение" }
-                            replyingTo = ReplyPreview(msg.senderName, preview)
-                            selectedMessage = null
-                        }
-                    )
+                if (msg.isFromMe && msg.text.isNotBlank() && msg.poll == null) {
+                    ActionSheetRow(Icons.Rounded.Edit, "Редактировать") {
+                        pendingReply = null
+                        editingMessage = msg
+                        inputText = msg.text
+                        selectedMessage = null
+                    }
                 }
-                val isPinnedNow = pinnedMessageId == msg.id
-                ListItem(
-                    headlineContent = { Text(if (isPinnedNow) "Открепить сообщение" else "Закрепить сообщение") },
-                    leadingContent = { Icon(Icons.Rounded.PushPin, null, tint = MaterialTheme.colorScheme.primary) },
-                    modifier = Modifier.clickable { onPinMessage(if (isPinnedNow) null else msg.id); selectedMessage = null }
-                )
-                if (chat.type != ChatType.AI && msg.text.isNotBlank()) {
-                    ListItem(
-                        headlineContent = { Text("Спросить у Volt AI") },
-                        supportingContent = { Text("Открыть мини-окно с ответом прямо здесь") },
-                        leadingContent = { Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary) },
-                        modifier = Modifier.clickable { selectedMessage = null; aiPopupMessage = msg }
-                    )
+                if (availableForwardChats.isNotEmpty()) {
+                    ActionSheetRow(Icons.AutoMirrored.Rounded.Forward, "Переслать") {
+                        forwardSource = msg
+                        selectedMessage = null
+                    }
                 }
                 if (msg.text.isNotBlank()) {
-                    ListItem(
-                        headlineContent = { Text("Копировать текст") },
-                        leadingContent = { Icon(Icons.Rounded.ContentCopy, null) },
-                        modifier = Modifier.clickable { clipboard.setText(AnnotatedString(msg.text)); selectedMessage = null }
-                    )
+                    ActionSheetRow(Icons.Rounded.ContentCopy, "Копировать текст") {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("Volt", msg.text))
+                        Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
+                        selectedMessage = null
+                    }
                 }
-                ListItem(
-                    headlineContent = { Text("Удалить", color = MaterialTheme.colorScheme.error) },
-                    leadingContent = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                    modifier = Modifier.clickable { onDeleteMessage(msg); selectedMessage = null }
-                )
+                ActionSheetRow(Icons.Rounded.PushPin, if (pinnedMessageId == msg.id) "Открепить" else "Закрепить") {
+                    onPinMessage(if (pinnedMessageId == msg.id) null else msg.id)
+                    selectedMessage = null
+                }
+                if (chat.type != ChatType.AI && msg.text.isNotBlank()) {
+                    ActionSheetRow(Icons.Rounded.AutoAwesome, "Спросить у Volt AI") {
+                        onAskAiAboutMessage(msg)
+                        selectedMessage = null
+                    }
+                }
+                ActionSheetRow(Icons.Rounded.Delete, "Удалить", tint = scheme.error) {
+                    onDeleteMessage(msg)
+                    selectedMessage = null
+                }
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
 
-    aiPopupMessage?.let { targetMsg ->
-        InChatAiMiniWindow(
-            sourceMessage = targetMsg,
-            systemPrompt = aiSystemPrompt,
-            onDismiss = { aiPopupMessage = null },
-            onOpenVoltAi = onOpenVoltAi,
-            onInsertIntoChat = { aiAnswer ->
-                if (canWrite) onSendMessage(aiAnswer, ReplyPreview(targetMsg.senderName, targetMsg.text), null)
-                aiPopupMessage = null
-            }
+    // Диалог пересылки
+    forwardSource?.let { src ->
+        AlertDialog(
+            onDismissRequest = { forwardSource = null },
+            title = { Text("Переслать в чат") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    availableForwardChats.take(12).forEach { target ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onForwardMessage(src, target.id)
+                                    forwardSource = null
+                                    Toast.makeText(context, "Переслано в ${target.title}", Toast.LENGTH_SHORT).show()
+                                },
+                            shape = RoundedCornerShape(14.dp),
+                            color = scheme.surfaceContainerHigh
+                        ) {
+                            Text(target.title, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { forwardSource = null }) { Text("Закрыть") } }
         )
     }
 
-    if (showVideoCallDialog) {
-        AlertDialog(
-            onDismissRequest = { showVideoCallDialog = false },
-            icon = { Icon(Icons.Rounded.Videocam, null) },
-            title = { Text("Видеозвонки 30/60 fps") },
-            text = { Text("Аудиозвонки уже работают по кнопке трубки! Видеозвонки 30/60 fps + запись экрана добавим следующим этапом.") },
-            confirmButton = { TextButton(onClick = { showVideoCallDialog = false }) { Text("Ок") } }
+    // Диалог создания опроса
+    if (showPollDialog) {
+        PollCreateDialog(
+            onDismiss = { showPollDialog = false },
+            onCreate = { poll ->
+                onSendPoll(poll)
+                showPollDialog = false
+            }
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreatePollSheet(
-    onDismiss: () -> Unit,
-    onCreate: (PollData) -> Unit
+private fun SwipeableMessageBubble(
+    message: ChatMessage,
+    showSenderName: Boolean,
+    voicePlayback: VoicePlaybackState,
+    onTap: () -> Unit,
+    onSwipeReply: () -> Unit,
+    onToggleVoicePlay: (String, String) -> Unit,
+    onSeekVoice: (String, Float) -> Unit,
+    onVotePoll: (Int) -> Unit,
+    onToggleReaction: (String) -> Unit,
+    onOpenImage: (String) -> Unit,
+    onOpenFile: (AttachmentInfo) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var question by remember { mutableStateOf("") }
-    val options = remember { mutableStateListOf("", "") }
-    var isAnonymous by remember { mutableStateOf(true) }
-    var allowsMultiple by remember { mutableStateOf(false) }
+    val cfg = LocalThemeConfig.current
+    val scheme = MaterialTheme.colorScheme
+    var rawDrag by remember { mutableFloatStateOf(0f) }
+    val animOffset by animateFloatAsState(
+        targetValue = rawDrag,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "swipeReply"
+    )
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    val bubbleShape = RoundedCornerShape(
+        topStart = cfg.bubbleRadius.dp,
+        topEnd = cfg.bubbleRadius.dp,
+        bottomStart = if (message.isFromMe) cfg.bubbleRadius.dp else 6.dp,
+        bottomEnd = if (message.isFromMe) 6.dp else cfg.bubbleRadius.dp
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(message.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (rawDrag <= -110f) onSwipeReply()
+                        rawDrag = 0f
+                    },
+                    onDragCancel = { rawDrag = 0f },
+                    onHorizontalDrag = { _, delta ->
+                        val next = (rawDrag + delta).coerceIn(-160f, 0f)
+                        rawDrag = next
+                    }
+                )
+            }
+    ) {
+        if (animOffset < -20f) {
+            Icon(
+                Icons.AutoMirrored.Rounded.Reply,
+                contentDescription = null,
+                tint = scheme.primary.copy(alpha = (-animOffset / 120f).coerceIn(0f, 1f)),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .offset { IntOffset(animOffset.roundToInt(), 0) },
+            horizontalAlignment = if (message.isFromMe) Alignment.End else Alignment.Start
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Poll, null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Новый опрос", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
+            val textColor = if (message.isFromMe) outgoingBubbleTextColor(cfg.bubbleGradient, scheme) else scheme.onSurface
 
-            OutlinedTextField(
-                value = question,
-                onValueChange = { question = it },
-                label = { Text("Вопрос") },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Text("Варианты ответа", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-
-            options.forEachIndexed { idx, value ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = { options[idx] = it },
-                        label = { Text("Вариант ${idx + 1}") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 76.dp, max = 300.dp)
+                    .clip(bubbleShape)
+                    .then(
+                        if (message.isFromMe) Modifier.background(outgoingBubbleBrush(cfg.bubbleGradient, scheme))
+                        else Modifier.background(scheme.surfaceContainerHigh.copy(alpha = if (cfg.blurEnabled) 0.90f else 1f))
                     )
-                    if (options.size > 2) {
-                        IconButton(onClick = { options.removeAt(idx) }) {
-                            Icon(Icons.Rounded.Close, "Удалить вариант")
-                        }
+                    .clickable(onClick = onTap)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (showSenderName) {
+                        Text(message.senderName, style = MaterialTheme.typography.labelMedium, color = scheme.primary, fontWeight = FontWeight.SemiBold)
                     }
-                }
-            }
-
-            if (options.size < 6) {
-                TextButton(onClick = { options.add("") }) {
-                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Добавить вариант")
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Анонимное голосование", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = isAnonymous, onCheckedChange = { isAnonymous = it })
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Несколько вариантов ответа", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(checked = allowsMultiple, onCheckedChange = { allowsMultiple = it })
-            }
-
-            val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
-            Button(
-                enabled = question.isNotBlank() && cleanOpts.size >= 2,
-                onClick = { onCreate(PollData(question.trim(), cleanOpts, isAnonymous = isAnonymous, allowsMultiple = allowsMultiple)) },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Создать опрос") }
-
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PollMessageBubble(
-    message: ChatMessage,
-    poll: PollData,
-    cornerRadiusDp: Int,
-    onVote: (Int) -> Unit,
-    onHeaderTap: () -> Unit,
-    onReactionClick: (String) -> Unit
-) {
-    val isMe = message.isFromMe
-    val r = cornerRadiusDp.dp
-    val shape = if (isMe) RoundedCornerShape(topStart = r, topEnd = r, bottomStart = r, bottomEnd = 6.dp)
-    else RoundedCornerShape(topStart = r, topEnd = r, bottomStart = 6.dp, bottomEnd = r)
-    val total = poll.totalVotes
-    val showResults = poll.myVotes.isNotEmpty() || total > 0
-
-    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = if (isMe) Alignment.End else Alignment.Start) {
-        AppSurface(
-            modifier = Modifier.widthIn(min = 250.dp, max = 320.dp).clip(shape),
-            shape = shape,
-            color = if (isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-            contentColor = if (isMe) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onHeaderTap)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Poll, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (poll.isAnonymous) "Анонимный опрос" else "Публичный опрос",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    message.forwardedFrom?.let { fwd ->
+                        Text("Переслано от $fwd", style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.78f), fontStyle = FontStyle.Italic)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(poll.question, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-
-                poll.options.forEachIndexed { idx, optText ->
-                    val votes = poll.votes[idx] ?: 0
-                    val chosen = idx in poll.myVotes
-                    val targetFrac = if (total > 0) votes.toFloat() / total.toFloat() else 0f
-                    val animatedFrac by animateFloatAsState(targetValue = targetFrac, animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f), label = "pollBar")
-                    val pct = (targetFrac * 100).toInt()
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (chosen) 0.65f else 0.35f))
-                            .clickable { onVote(idx) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (chosen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(optText, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            if (showResults) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("$pct%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                        if (showResults) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            LinearProgressIndicator(
-                                progress = { animatedFrac },
-                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-                            )
-                        }
-                    }
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (total == 0) "Пока нет голосов" else "Голосов: $total",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(message.timeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
-                }
-            }
-        }
-
-        if (message.reactions.isNotEmpty()) {
-            FlowRow(modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                message.reactions.forEach { (emoji, count) ->
-                    if (count > 0) {
-                        val isMine = emoji in message.myReactions
-                        Row(
-                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(if (isMine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable { onReactionClick(emoji) }.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    message.replyTo?.let { rep ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(textColor.copy(alpha = 0.12f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text(emoji, style = MaterialTheme.typography.bodySmall)
-                            if (count > 1) { Spacer(modifier = Modifier.width(3.dp)); Text(count.toString(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChatWallpaperBackground(style: Int) {
-    val primary = MaterialTheme.colorScheme.primary
-    val surface = MaterialTheme.colorScheme.surface
-    val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f)
-    when (style) {
-        1 -> Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(primary.copy(alpha = 0.07f), surface, primary.copy(alpha = 0.05f)))))
-        2 -> Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 28.dp.toPx()
-            var y = step / 2f
-            while (y < size.height) {
-                var x = step / 2f
-                while (x < size.width) { drawCircle(color = dotColor, radius = 1.6.dp.toPx(), center = Offset(x, y)); x += step }
-                y += step
-            }
-        }
-        else -> Unit
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun InChatAiMiniWindow(
-    sourceMessage: ChatMessage,
-    systemPrompt: String,
-    onDismiss: () -> Unit,
-    onOpenVoltAi: () -> Unit,
-    onInsertIntoChat: (String) -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var aiReply by remember(sourceMessage.id) { mutableStateOf("") }
-    var isStreaming by remember(sourceMessage.id) { mutableStateOf(true) }
-    var hasError by remember(sourceMessage.id) { mutableStateOf(false) }
-    var customQuestion by remember(sourceMessage.id) { mutableStateOf("") }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
-
-    fun runGeneration(extraPrompt: String?) {
-        activeJob?.cancel(); aiReply = ""; isStreaming = true; hasError = false
-        val prompt = if (extraPrompt.isNullOrBlank()) "Кратко ответь или объясни:\n«${sourceMessage.text}»"
-        else "Сообщение: «${sourceMessage.text}»\nЗапрос: $extraPrompt"
-        activeJob = scope.launch {
-            val buffer = StringBuilder(); var lastUpdate = 0L
-            VoltAiClient.streamCompletion(listOf(AiChatMessage("user", prompt)), systemPrompt)
-                .catch { hasError = true; aiReply = "Локальный сервер Volt AI выключен. Открой приложение Volt AI и включи сервер." }
-                .collect { chunk ->
-                    buffer.append(chunk)
-                    val now = System.currentTimeMillis()
-                    if (now - lastUpdate >= 35L) { aiReply = buffer.toString(); lastUpdate = now }
-                }
-            if (buffer.isNotEmpty()) aiReply = buffer.toString()
-            isStreaming = false
-        }
-    }
-
-    LaunchedEffect(sourceMessage.id) { runGeneration(null) }
-    DisposableEffect(Unit) { onDispose { activeJob?.cancel() } }
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 18.dp, vertical = 6.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Volt AI • Быстрый ответ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(if (isStreaming) "Генерирует..." else "Готово", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                }
-                if (isStreaming) IconButton(onClick = { activeJob?.cancel(); isStreaming = false }) { Icon(Icons.Rounded.Stop, "Стоп") }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            AppSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
-                Row(modifier = Modifier.padding(12.dp)) {
-                    Box(modifier = Modifier.width(3.dp).height(34.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(sourceMessage.senderName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                        Text(sourceMessage.text, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            if (isStreaming) { Spacer(modifier = Modifier.height(8.dp)); LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))) }
-            Spacer(modifier = Modifier.height(10.dp))
-            AppSurface(modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 260.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)) { Text(aiReply.ifEmpty { "Думает..." }, style = MaterialTheme.typography.bodyMedium) }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                AppSurface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface) {
-                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
-                        if (customQuestion.isEmpty()) Text("Уточнить у ИИ...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        BasicTextField(value = customQuestion, onValueChange = { customQuestion = it }, singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth())
-                    }
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                FilledTonalIconButton(onClick = { if (customQuestion.isNotBlank()) { val q = customQuestion.trim(); customQuestion = ""; runGeneration(q) } }, modifier = Modifier.size(44.dp)) { Icon(Icons.AutoMirrored.Rounded.Send, "Спросить") }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (hasError) FilledTonalButton(onClick = onOpenVoltAi, modifier = Modifier.weight(1f)) { Text("Открыть Volt AI") }
-                else {
-                    OutlinedButton(onClick = { if (aiReply.isNotBlank()) clipboard.setText(AnnotatedString(aiReply)) }, enabled = aiReply.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Копировать") }
-                    FilledTonalButton(onClick = { onInsertIntoChat(aiReply) }, enabled = !isStreaming && aiReply.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Отправить в чат") }
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-    }
-}
-
-private fun attachmentIconFor(att: AttachmentInfo) = when {
-    att.isAiModel -> Icons.Rounded.Memory
-    att.mimeType.startsWith("image/") -> Icons.Rounded.Image
-    att.mimeType.startsWith("video/") -> Icons.Rounded.VideoFile
-    att.mimeType.startsWith("audio/") -> Icons.Rounded.AudioFile
-    else -> Icons.Rounded.InsertDriveFile
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TelegramMessageBubble(
-    message: ChatMessage,
-    showSenderName: Boolean,
-    isFirstInGroup: Boolean,
-    isLastInGroup: Boolean,
-    cornerRadiusDp: Int,
-    onTap: () -> Unit,
-    onOpenAttachment: (AttachmentInfo) -> Unit,
-    onReactionClick: (String) -> Unit
-) {
-    val isMe = message.isFromMe
-    val big = cornerRadiusDp.dp; val mid = (cornerRadiusDp * 0.42f).dp
-    val shape = if (isMe) RoundedCornerShape(topStart = big, topEnd = if (isFirstInGroup) big else mid, bottomStart = big, bottomEnd = if (isLastInGroup) 5.dp else mid)
-    else RoundedCornerShape(topStart = if (isFirstInGroup) big else mid, topEnd = big, bottomStart = if (isLastInGroup) 5.dp else mid, bottomEnd = big)
-
-    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = if (isMe) Alignment.End else Alignment.Start) {
-        AppSurface(
-            modifier = Modifier.widthIn(min = 76.dp, max = 315.dp).clip(shape).clickable(onClick = onTap),
-            shape = shape,
-            color = if (isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-            contentColor = if (isMe) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)) {
-                if (showSenderName) Text(message.senderName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 3.dp))
-                message.replyTo?.let { reply ->
-                    Row(modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)).padding(horizontal = 8.dp, vertical = 5.dp)) {
-                        Box(modifier = Modifier.width(3.dp).height(28.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
-                        Spacer(modifier = Modifier.width(7.dp))
-                        Column {
-                            Text(reply.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text(reply.text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                message.attachment?.let { att ->
-                    Column(
-                        modifier = Modifier.padding(bottom = if (message.text.isNotBlank()) 6.dp else 2.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)).clickable(enabled = message.transferProgress == null) { onOpenAttachment(att) }.padding(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                                Icon(attachmentIconFor(att), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Column {
+                                Text(rep.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = textColor)
+                                Text(rep.text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = textColor.copy(alpha = 0.85f))
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(att.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val statusLine = when {
-                                    message.transferProgress != null -> {
-                                        val pct = (message.transferProgress * 100).toInt()
-                                        val spd = message.transferSpeedMbps?.let { String.format(Locale.US, " • %.1f МБ/с", it) }.orEmpty()
-                                        "$pct%$spd • ${att.formattedSize()}"
-                                    }
-                                    att.isAiModel -> "Модель Volt AI • ${att.formattedSize()} → VoltModels"
-                                    else -> "${att.formattedSize()} • Нажми чтобы открыть"
+                        }
+                    }
+
+                    // Вложение (фото / голосовое / файл)
+                    message.attachment?.let { att ->
+                        when {
+                            att.isImage && att.localPath.isNotEmpty() -> {
+                                val bmp by produceState<ImageBitmap?>(null, att.localPath) {
+                                    value = withContext(Dispatchers.IO) { decodeScaledBitmap(att.localPath, 900) }
                                 }
-                                Text(statusLine, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp!!,
+                                        contentDescription = att.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 120.dp, max = 240.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { onOpenImage(att.localPath) }
+                                    )
+                                } else {
+                                    FileRowCard(att, textColor) { onOpenFile(att) }
+                                }
+                            }
+                            att.isVoice -> {
+                                val isActive = voicePlayback.activeMessageId == message.id
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    IconButton(onClick = { if (att.localPath.isNotEmpty()) onToggleVoicePlay(message.id, att.localPath) }) {
+                                        Icon(
+                                            if (isActive && voicePlayback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = "Воспроизвести",
+                                            tint = textColor
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Slider(
+                                            value = if (isActive) voicePlayback.progress else 0f,
+                                            onValueChange = { if (isActive) onSeekVoice(message.id, it) }
+                                        )
+                                        Text("🎤 ${att.formattedDuration()}", style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.8f))
+                                    }
+                                }
+                            }
+                            else -> FileRowCard(att, textColor) { onOpenFile(att) }
+                        }
+                    }
+
+                    // Прогресс передачи файла
+                    message.transferProgress?.let { prog ->
+                        LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth())
+                        val speed = message.transferSpeedMbps?.let { String.format(Locale.US, " • %.1f МБ/с", it) }.orEmpty()
+                        Text("${(prog * 100).toInt()}%$speed", style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.8f))
+                    }
+
+                    // Опрос
+                    message.poll?.let { poll ->
+                        Text("📊 ${poll.question}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = textColor)
+                        poll.options.forEachIndexed { idx, opt ->
+                            val cnt = poll.votes[idx] ?: 0
+                            val pct = if (poll.totalVotes > 0) (cnt * 100 / poll.totalVotes) else 0
+                            val chosen = idx in poll.myVotes
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onVotePoll(idx) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = textColor.copy(alpha = if (chosen) 0.24f else 0.10f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(if (chosen) "✓ $opt" else opt, style = MaterialTheme.typography.bodySmall, color = textColor)
+                                    Text("$pct%", style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.85f))
+                                }
                             }
                         }
-                        if (message.transferProgress != null) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            LinearProgressIndicator(progress = { message.transferProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)))
+                        Text("Голосов: ${poll.totalVotes}", style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.72f))
+                    }
+
+                    // Текст сообщения с форматированием
+                    if (message.text.isNotBlank()) {
+                        val isSingleEmoji = cfg.largeEmoji && message.text.length <= 4 && message.text.none { it.isLetterOrDigit() }
+                        if (isSingleEmoji) {
+                            Text(message.text, fontSize = 36.sp)
+                        } else {
+                            Text(
+                                text = buildFormattedText(message.text, textColor),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = textColor
+                            )
+                        }
+                    }
+
+                    // Время, шифрование, изм., галочки
+                    Row(
+                        modifier = Modifier.align(Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (message.isEncrypted) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(11.dp), tint = textColor.copy(alpha = 0.65f))
+                        }
+                        if (message.isEdited) {
+                            Text("изм.", style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.68f))
+                        }
+                        Text(message.timeLabel, style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.72f))
+                        if (message.isFromMe) {
+                            Icon(
+                                if (message.isRead) Icons.Rounded.DoneAll else Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = textColor.copy(alpha = 0.8f)
+                            )
                         }
                     }
                 }
-                if (message.text.isNotBlank()) Text(text = message.text, style = MaterialTheme.typography.bodyLarge)
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(modifier = Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                    if (message.isEncrypted) Icon(Icons.Rounded.Lock, "E2EE", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), modifier = Modifier.padding(end = 4.dp).size(11.dp))
-                    Text(message.timeLabel, style = MaterialTheme.typography.labelSmall, color = if (isMe) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
-                    if (isMe) { Spacer(modifier = Modifier.width(3.dp)); Icon(Icons.Rounded.DoneAll, "Доставлено", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp)) }
-                }
             }
-        }
 
-        if (message.reactions.isNotEmpty()) {
-            FlowRow(modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                message.reactions.forEach { (emoji, count) ->
-                    if (count > 0) {
-                        val isMine = emoji in message.myReactions
-                        Row(
-                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(if (isMine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable { onReactionClick(emoji) }.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically
+            // Реакции
+            if (message.reactions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.padding(top = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    message.reactions.forEach { (emoji, count) ->
+                        val mine = emoji in message.myReactions
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (mine) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                            modifier = Modifier.clickable { onToggleReaction(emoji) }
                         ) {
-                            Text(emoji, style = MaterialTheme.typography.bodySmall)
-                            if (count > 1) { Spacer(modifier = Modifier.width(3.dp)); Text(count.toString(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = if (isMine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Text(
+                                "$emoji $count",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                     }
                 }
@@ -1093,42 +981,171 @@ private fun TelegramMessageBubble(
 }
 
 @Composable
-private fun WavyVoiceMessageBubble(
-    message: ChatMessage,
-    playback: VoicePlaybackState,
-    onTogglePlay: () -> Unit,
-    onSeek: (Float) -> Unit,
-    onTap: () -> Unit
-) {
-    val isActive = playback.activeMessageId == message.id
-    val isPlaying = isActive && playback.isPlaying
-    val progress = if (isActive) playback.progress else 0f
-    val isMe = message.isFromMe
-    val shape = if (isMe) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 5.dp)
-    else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 5.dp, bottomEnd = 20.dp)
+private fun FileRowCard(att: AttachmentInfo, textColor: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(textColor.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.InsertDriveFile, contentDescription = null, tint = textColor)
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(att.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = textColor)
+            Text(att.formattedSize(), style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.75f))
+        }
+    }
+}
 
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start) {
-        AppSurface(modifier = Modifier.widthIn(max = 315.dp).clip(shape).clickable(onClick = onTap), shape = shape, color = if (isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer, contentColor = if (isMe) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface) {
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(onClick = onTogglePlay, enabled = message.transferProgress == null && !message.attachment?.localPath.isNullOrEmpty(), modifier = Modifier.size(44.dp)) {
-                    AnimatedContent(targetState = isPlaying, transitionSpec = { (scaleIn(initialScale = 0.72f) + fadeIn(tween(130))) togetherWith (scaleOut(targetScale = 0.72f) + fadeOut(tween(100))) }, label = "voicePlayPause") { playing ->
-                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Воспроизвести")
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    WavySeekBar(progress = progress, isPlaying = isPlaying, onSeek = onSeek)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        val label = when {
-                            message.transferProgress != null -> "Передача ${(message.transferProgress * 100).toInt()}%"
-                            message.attachment != null -> "Голосовое • ${message.attachment.formattedDuration()}"
-                            else -> message.text
-                        }
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(message.timeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
-                    }
+@Composable
+private fun FullscreenImageViewer(path: String, onDismiss: () -> Unit) {
+    val bmp by produceState<ImageBitmap?>(null, path) {
+        value = withContext(Dispatchers.IO) { decodeScaledBitmap(path, 2048) }
+    }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.88f))
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    scale = (scale * zoom).coerceIn(1f, 4f)
+                    offset = if (scale > 1f) offset + pan else Offset.Zero
                 }
             }
+    ) {
+        bmp?.let { img ->
+            Image(
+                bitmap = img,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+            )
         }
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(12.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.5f))
+        ) {
+            Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun ActionSheetRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = tint)
+        Spacer(Modifier.width(14.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
+    }
+}
+
+@Composable
+private fun PollCreateDialog(onDismiss: () -> Unit, onCreate: (PollData) -> Unit) {
+    var question by remember { mutableStateOf("") }
+    val options = remember { mutableStateListOf("", "") }
+    var multiple by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Создать опрос") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = question, onValueChange = { question = it }, label = { Text("Вопрос") }, singleLine = true)
+                options.forEachIndexed { idx, value ->
+                    OutlinedTextField(value = value, onValueChange = { options[idx] = it }, label = { Text("Вариант ${idx + 1}") }, singleLine = true)
+                }
+                if (options.size < 5) {
+                    TextButton(onClick = { options.add("") }) { Text("+ Добавить вариант") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = multiple, onCheckedChange = { multiple = it })
+                    Text("Несколько ответов")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
+                if (question.isNotBlank() && cleanOpts.size >= 2) {
+                    onCreate(PollData(question.trim(), cleanOpts, allowsMultiple = multiple))
+                }
+            }) { Text("Отправить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+private fun buildFormattedText(raw: String, baseColor: Color): AnnotatedString = buildAnnotatedString {
+    val regex = Regex("""\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`""")
+    var lastIdx = 0
+    for (match in regex.findAll(raw)) {
+        if (match.range.first > lastIdx) append(raw.substring(lastIdx, match.range.first))
+        when {
+            match.groups[1] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.groups[1]!!.value) }
+            match.groups[2] != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(match.groups[2]!!.value) }
+            match.groups[3] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = baseColor.copy(alpha = 0.14f))) { append(match.groups[3]!!.value) }
+        }
+        lastIdx = match.range.last + 1
+    }
+    if (lastIdx < raw.length) append(raw.substring(lastIdx))
+}
+
+private fun decodeScaledBitmap(path: String, maxDim: Int): ImageBitmap? {
+    return try {
+        val f = File(path)
+        if (!f.exists()) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, opts)
+        var sample = 1
+        while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) sample *= 2
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(path, decodeOpts)?.asImageBitmap()
+    } catch (_: Exception) { null }
+}
+
+private fun openAttachmentFile(context: Context, att: AttachmentInfo) {
+    try {
+        val f = File(att.localPath)
+        if (!f.exists()) {
+            Toast.makeText(context, "Файл ещё не загружен", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, att.mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Нет приложения для открытия файла", Toast.LENGTH_SHORT).show()
     }
 }

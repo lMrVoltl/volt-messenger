@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -13,18 +14,31 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -33,10 +47,21 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -70,6 +95,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import java.util.UUID
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val CHAT_ID_SAVED = "saved_messages"
 private const val CHAT_ID_AI = "volt_ai_local"
@@ -85,7 +114,7 @@ private val VOLT_AI_GUIDE_TEXT = """
 2. Возможности в Volt Messenger:
 • Пиши вопросы или прикрепляй фото (скрепка).
 • Управляй приложением текстом: напиши «измени ник на ...», «включи светлую тему», «создай канал ...» или «открой настройки».
-• В любом другом чате нажми коротким тапом на сообщение → «Спросить у Volt AI».
+• В любом другом чате нажми на сообщение → «Спросить у Volt AI».
 
 💡 Напиши слово «инструкция», чтобы открыть эту памятку снова.
 """.trimIndent()
@@ -104,6 +133,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val storage = remember { ChatStorage(this) }
             var themeConfig by remember { mutableStateOf(storage.loadThemeConfig()) }
+
+            LaunchedEffect(themeConfig.blockScreenshots) {
+                if (themeConfig.blockScreenshots) {
+                    window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
             VoltMessengerTheme(config = themeConfig) {
                 VoltMessengerApp(
                     storage = storage,
@@ -132,6 +170,7 @@ fun VoltMessengerApp(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     val myShortId = remember { storage.getShortId() }
@@ -143,6 +182,9 @@ fun VoltMessengerApp(
     val fingerprint = remember { storage.getKeyFingerprintEmojis() }
 
     var route by remember { mutableStateOf<AppRoute>(AppRoute.List) }
+    var selectedChatId by rememberSaveable { mutableStateOf(CHAT_ID_SAVED) }
+    var isListOnRight by rememberSaveable { mutableStateOf(false) }
+
     var isAppInForeground by remember { mutableStateOf(true) }
     var aiStatus by remember { mutableStateOf(VoltAiStatus.CHECKING) }
     var isAiGenerating by remember { mutableStateOf(false) }
@@ -253,8 +295,10 @@ fun VoltMessengerApp(
                         ),
                         preserveIfExists = true
                     )
-                    if (!isAppInForeground && ev.progress == null) {
-                        val preview = when {
+                    if (!isAppInForeground && ev.progress == null && themeConfig.notificationsEnabled) {
+                        val preview = if (themeConfig.privateNotifications) {
+                            "Новое сообщение"
+                        } else when {
                             ev.poll != null -> "📊 ${ev.poll.question}"
                             ev.attachment?.isVoice == true -> "🎤 Голосовое сообщение"
                             ev.attachment != null -> "📎 ${ev.attachment.name}"
@@ -270,9 +314,12 @@ fun VoltMessengerApp(
         }
     }
 
-    fun updateMessageText(chatId: String, msgId: String, newText: String) {
+    fun updateMessageText(chatId: String, msgId: String, newText: String, markEdited: Boolean = false) {
         val current = messagesByChat[chatId] ?: return
-        messagesByChat[chatId] = current.map { if (it.id == msgId) it.copy(text = newText) else it }
+        messagesByChat[chatId] = current.map {
+            if (it.id == msgId) it.copy(text = newText, isEdited = it.isEdited || markEdited) else it
+        }
+        if (markEdited) persistAll()
     }
 
     fun updateTransferProgress(chatId: String, msgId: String, progress: Float?, speedMbps: Float?, attachment: AttachmentInfo? = null) {
@@ -448,282 +495,464 @@ fun VoltMessengerApp(
         }
     }
 
+    fun sendToChat(chat: ChatRoom, text: String, reply: ReplyPreview?, attachment: AttachmentInfo?, forwardedFrom: String? = null) {
+        when (chat.type) {
+            ChatType.AI -> sendToAi(text, reply, attachment)
+            ChatType.SAVED -> {
+                val msgId = UUID.randomUUID().toString()
+                upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, forwardedFrom = forwardedFrom))
+                if (attachment != null && attachment.localPath.isEmpty()) {
+                    scope.launch { updateTransferProgress(chat.id, msgId, null, null, storage.copyUriToLocal(attachment)) }
+                }
+            }
+            ChatType.LOCAL_LAN -> {
+                val pid = chat.id.removePrefix("lan_")
+                val lanPeer = lanPeers.firstOrNull { it.id == pid }
+                val msgId = UUID.randomUUID().toString()
+                upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true, forwardedFrom = forwardedFrom))
+                scope.launch {
+                    if (attachment != null) {
+                        val readyAtt = if (attachment.localPath.isEmpty() && attachment.isImage) storage.copyUriToLocal(attachment).also { updateTransferProgress(chat.id, msgId, 0f, 0f, it) } else attachment
+                        if (lanPeer != null) {
+                            val ok = lanMessenger.sendFileMessage(lanPeer, msgId, text, readyAtt) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                            updateTransferProgress(chat.id, msgId, null, null)
+                            if (!ok) Toast.makeText(context, "Ошибка локальной передачи файла", Toast.LENGTH_SHORT).show()
+                        } else if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED) {
+                            if (readyAtt.sizeBytes > RelayClient.MAX_DIRECT_FILE_BYTES) {
+                                updateTransferProgress(chat.id, msgId, null, null)
+                                Toast.makeText(context, "Через интернет пока до 15 МБ. Большие файлы передавай по Wi-Fi.", Toast.LENGTH_LONG).show()
+                            } else {
+                                val ok = relayClient.sendDirectFile(pid, msgId, text, readyAtt) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                                updateTransferProgress(chat.id, msgId, null, null)
+                                if (!ok) Toast.makeText(context, "Не удалось отправить файл через облако", Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            updateTransferProgress(chat.id, msgId, null, null)
+                            Toast.makeText(context, "Нет связи ни по Wi-Fi, ни с облаком", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        val sentLan = lanPeer != null && lanMessenger.sendTextMessage(lanPeer, msgId, text)
+                        if (!sentLan) {
+                            if (themeConfig.relayEnabled) relayClient.sendDirectText(pid, msgId, text)
+                            else Toast.makeText(context, "Собеседник не в локальной сети, а облако выключено", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            ChatType.GROUP_LAN -> {
+                val groupId = chat.id.removePrefix("grp_")
+                val msgId = UUID.randomUUID().toString()
+                upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true, forwardedFrom = forwardedFrom))
+                scope.launch {
+                    if (attachment != null) {
+                        val readyAtt = if (attachment.localPath.isEmpty() && attachment.isImage) storage.copyUriToLocal(attachment).also { updateTransferProgress(chat.id, msgId, 0f, 0f, it) } else attachment
+                        lanPeers.forEach { peer ->
+                            lanMessenger.sendFileMessage(peer, msgId, text, readyAtt, groupId = groupId, groupName = chat.title) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                        }
+                        if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED && readyAtt.sizeBytes <= RelayClient.MAX_ROOM_FILE_BYTES) {
+                            relayClient.sendRoomFile(chat.id, chat.title, false, msgId, text, readyAtt) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                        }
+                        updateTransferProgress(chat.id, msgId, null, null)
+                    } else {
+                        lanPeers.forEach { peer -> lanMessenger.sendTextMessage(peer, msgId, text, groupId = groupId, groupName = chat.title) }
+                        if (themeConfig.relayEnabled) relayClient.sendRoomText(chat.id, chat.title, false, msgId, text)
+                    }
+                }
+            }
+            ChatType.CHANNEL_LAN -> {
+                val chId = chat.id.removePrefix("ch_")
+                val msgId = UUID.randomUUID().toString()
+                upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = chat.title, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true, forwardedFrom = forwardedFrom))
+                scope.launch {
+                    if (attachment != null) {
+                        val readyAtt = if (attachment.localPath.isEmpty() && attachment.isImage) storage.copyUriToLocal(attachment).also { updateTransferProgress(chat.id, msgId, 0f, 0f, it) } else attachment
+                        lanPeers.forEach { peer ->
+                            lanMessenger.sendFileMessage(peer, msgId, text, readyAtt, channelId = chId, channelName = chat.title) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                        }
+                        if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED && readyAtt.sizeBytes <= RelayClient.MAX_ROOM_FILE_BYTES) {
+                            relayClient.sendRoomFile(chat.id, chat.title, true, msgId, text, readyAtt) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
+                        }
+                        updateTransferProgress(chat.id, msgId, null, null)
+                    } else {
+                        lanPeers.forEach { peer -> lanMessenger.sendTextMessage(peer, msgId, text, channelId = chId, channelName = chat.title) }
+                        if (themeConfig.relayEnabled) relayClient.sendRoomText(chat.id, chat.title, true, msgId, text)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun RenderChatList(onSelectChat: (ChatRoom) -> Unit) {
+        ChatListScreen(
+            chats = allChats,
+            messagesByChat = messagesByChat,
+            aiStatus = aiStatus,
+            isLanActive = isLanActive || relayState == RelayConnectionState.CONNECTED,
+            lanIp = lanIp,
+            lanPort = lanPort,
+            lanPeers = lanPeers,
+            nickname = nickname,
+            serverName = if (relayState == RelayConnectionState.CONNECTED) "$serverName • ☁️" else serverName,
+            fingerprintEmojis = fingerprint,
+            onIdentityChange = { n, s -> updateIdentity(n, s) },
+            onAddManualPeer = { ip, port -> lanMessenger.addManualPeer(ip, port) },
+            onCreateGroup = { name ->
+                val gid = UUID.randomUUID().toString().take(8)
+                knownGroups[gid] = name; storage.saveKnownGroup(gid, name)
+                selectedChatId = "grp_$gid"; route = AppRoute.Chat("grp_$gid")
+            },
+            onCreateChannel = { name ->
+                val chId = UUID.randomUUID().toString().take(8)
+                val meta = ChannelMeta(chId, name, myShortId)
+                knownChannels[chId] = meta; storage.saveChannel(meta)
+                selectedChatId = "ch_$chId"; route = AppRoute.Chat("ch_$chId")
+            },
+            onTogglePinChat = { cid -> pinnedChats = if (cid in pinnedChats) pinnedChats - cid else pinnedChats + cid; persistPins() },
+            onOpenSettings = { route = AppRoute.Settings },
+            onChatClick = onSelectChat,
+            onOpenAiClick = { unreadCounts[CHAT_ID_AI] = 0; selectedChatId = CHAT_ID_AI; route = AppRoute.Chat(CHAT_ID_AI) },
+            onOpenSavedClick = { unreadCounts[CHAT_ID_SAVED] = 0; selectedChatId = CHAT_ID_SAVED; route = AppRoute.Chat(CHAT_ID_SAVED) }
+        )
+    }
+
+    @Composable
+    fun RenderChatPane(chat: ChatRoom, showBack: Boolean) {
+        ChatScreen(
+            chat = chat,
+            messages = messagesByChat[chat.id] ?: emptyList(),
+            pinnedMessageId = pinnedMessages[chat.id],
+            aiStatus = aiStatus,
+            isAiGenerating = isAiGenerating,
+            voicePlayback = voicePlayback,
+            aiSystemPrompt = themeConfig.aiSystemPrompt,
+            showBackButton = showBack,
+            availableForwardChats = allChats.filter { it.id != chat.id },
+            onBack = { route = AppRoute.List },
+            onPickAttachmentMeta = { uri -> storage.readAttachmentMeta(uri) },
+            onStartVoiceRecord = { voiceManager.startRecording() },
+            onStopVoiceRecord = { discard ->
+                voiceManager.stopRecording(discard)?.let { (file, sec) -> AttachmentInfo(file.name, file.absolutePath, "audio/mp4", file.length(), isVoice = true, durationSec = sec) }
+            },
+            onToggleVoicePlay = { msgId, path -> voiceManager.togglePlay(msgId, path) },
+            onSeekVoice = { msgId, frac -> voiceManager.seekTo(msgId, frac) },
+            onPinMessage = { msgId -> if (msgId == null) pinnedMessages.remove(chat.id) else pinnedMessages[chat.id] = msgId; persistPins() },
+            onSendPoll = { poll ->
+                val msgId = UUID.randomUUID().toString()
+                upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = if (chat.type == ChatType.CHANNEL_LAN) chat.title else nickname, text = "", isFromMe = true, poll = poll, isEncrypted = chat.type != ChatType.SAVED))
+                scope.launch {
+                    when (chat.type) {
+                        ChatType.LOCAL_LAN -> {
+                            val pid = chat.id.removePrefix("lan_")
+                            val lanPeer = lanPeers.firstOrNull { it.id == pid }
+                            val sentLan = lanPeer != null && lanMessenger.sendPollMessage(lanPeer, msgId, poll)
+                            if (!sentLan && themeConfig.relayEnabled) relayClient.sendDirectPoll(pid, msgId, poll)
+                        }
+                        ChatType.GROUP_LAN -> {
+                            val gid = chat.id.removePrefix("grp_")
+                            lanPeers.forEach { lanMessenger.sendPollMessage(it, msgId, poll, groupId = gid, groupName = chat.title) }
+                            if (themeConfig.relayEnabled) relayClient.sendRoomPoll(chat.id, chat.title, false, msgId, poll)
+                        }
+                        ChatType.CHANNEL_LAN -> {
+                            val cid = chat.id.removePrefix("ch_")
+                            lanPeers.forEach { lanMessenger.sendPollMessage(it, msgId, poll, channelId = cid, channelName = chat.title) }
+                            if (themeConfig.relayEnabled) relayClient.sendRoomPoll(chat.id, chat.title, true, msgId, poll)
+                        }
+                        else -> Unit
+                    }
+                }
+            },
+            onVotePoll = { msg, optIdx ->
+                val p = msg.poll ?: return@ChatScreen
+                val already = optIdx in p.myVotes
+                val changes = mutableListOf<Pair<Int, Int>>()
+                val nextVotes = p.votes.toMutableMap()
+                val nextMy = p.myVotes.toMutableSet()
+                if (already) {
+                    nextMy.remove(optIdx)
+                    val v = ((nextVotes[optIdx] ?: 0) - 1).coerceAtLeast(0)
+                    if (v == 0) nextVotes.remove(optIdx) else nextVotes[optIdx] = v
+                    changes.add(optIdx to -1)
+                } else {
+                    if (!p.allowsMultiple && nextMy.isNotEmpty()) {
+                        nextMy.toList().forEach { prev ->
+                            nextMy.remove(prev)
+                            val v = ((nextVotes[prev] ?: 0) - 1).coerceAtLeast(0)
+                            if (v == 0) nextVotes.remove(prev) else nextVotes[prev] = v
+                            changes.add(prev to -1)
+                        }
+                    }
+                    nextMy.add(optIdx)
+                    nextVotes[optIdx] = (nextVotes[optIdx] ?: 0) + 1
+                    changes.add(optIdx to 1)
+                }
+                upsertMessage(chat.id, msg.copy(poll = p.copy(votes = nextVotes, myVotes = nextMy)), countUnread = false)
+                scope.launch {
+                    changes.forEach { (idx, delta) ->
+                        when (chat.type) {
+                            ChatType.LOCAL_LAN -> {
+                                val pid = chat.id.removePrefix("lan_")
+                                val lanPeer = lanPeers.firstOrNull { it.id == pid }
+                                val ok = lanPeer != null && lanMessenger.sendPollVote(lanPeer, msg.id, idx, delta)
+                                if (!ok && themeConfig.relayEnabled) relayClient.sendDirectPollVote(pid, msg.id, idx, delta)
+                            }
+                            ChatType.GROUP_LAN -> {
+                                val gid = chat.id.removePrefix("grp_")
+                                lanPeers.forEach { lanMessenger.sendPollVote(it, msg.id, idx, delta, groupId = gid) }
+                                if (themeConfig.relayEnabled) relayClient.sendRoomPollVote(chat.id, false, msg.id, idx, delta)
+                            }
+                            ChatType.CHANNEL_LAN -> {
+                                val cid = chat.id.removePrefix("ch_")
+                                lanPeers.forEach { lanMessenger.sendPollVote(it, msg.id, idx, delta, channelId = cid) }
+                                if (themeConfig.relayEnabled) relayClient.sendRoomPollVote(chat.id, true, msg.id, idx, delta)
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            },
+            onToggleReaction = { msg, emoji ->
+                val already = emoji in msg.myReactions
+                val delta = if (already) -1 else 1
+                val nextMy = if (already) msg.myReactions - emoji else msg.myReactions + emoji
+                val nextMap = msg.reactions.toMutableMap()
+                val nextCnt = ((nextMap[emoji] ?: 0) + delta).coerceAtLeast(0)
+                if (nextCnt == 0) nextMap.remove(emoji) else nextMap[emoji] = nextCnt
+                upsertMessage(chat.id, msg.copy(reactions = nextMap, myReactions = nextMy), countUnread = false)
+                scope.launch {
+                    when (chat.type) {
+                        ChatType.LOCAL_LAN -> {
+                            val pid = chat.id.removePrefix("lan_")
+                            val lanPeer = lanPeers.firstOrNull { it.id == pid }
+                            val ok = lanPeer != null && lanMessenger.sendReaction(lanPeer, msg.id, emoji, delta)
+                            if (!ok && themeConfig.relayEnabled) relayClient.sendDirectReaction(pid, msg.id, emoji, delta)
+                        }
+                        ChatType.GROUP_LAN -> {
+                            val gid = chat.id.removePrefix("grp_")
+                            lanPeers.forEach { lanMessenger.sendReaction(it, msg.id, emoji, delta, groupId = gid) }
+                            if (themeConfig.relayEnabled) relayClient.sendRoomReaction(chat.id, false, msg.id, emoji, delta)
+                        }
+                        ChatType.CHANNEL_LAN -> {
+                            val cid = chat.id.removePrefix("ch_")
+                            lanPeers.forEach { lanMessenger.sendReaction(it, msg.id, emoji, delta, channelId = cid) }
+                            if (themeConfig.relayEnabled) relayClient.sendRoomReaction(chat.id, true, msg.id, emoji, delta)
+                        }
+                        else -> Unit
+                    }
+                }
+            },
+            onStartAudioCall = {
+                val peer = lanPeers.firstOrNull { "lan_${it.id}" == chat.id }
+                if (peer != null) lanMessenger.startCall(peer)
+                else Toast.makeText(context, "Звонки пока работают только в одной Wi-Fi сети", Toast.LENGTH_SHORT).show()
+            },
+            onSendMessage = { text, reply, attachment -> sendToChat(chat, text, reply, attachment) },
+            onStopAi = { aiJob?.cancel(); isAiGenerating = false },
+            onDeleteMessage = { msg ->
+                messagesByChat[chat.id] = (messagesByChat[chat.id] ?: emptyList()).filterNot { it.id == msg.id }
+                if (pinnedMessages[chat.id] == msg.id) { pinnedMessages.remove(chat.id); persistPins() }
+                persistAll()
+            },
+            onOpenVoltAi = { VoltAiClient.launchVoltAi(context) },
+            onEditMessage = { msg, newText -> updateMessageText(chat.id, msg.id, newText, markEdited = true) },
+            onForwardMessage = { src, targetChatId ->
+                allChats.firstOrNull { it.id == targetChatId }?.let { target ->
+                    sendToChat(target, src.text, null, src.attachment, forwardedFrom = src.senderName)
+                }
+            },
+            onAskAiAboutMessage = { msg ->
+                selectedChatId = CHAT_ID_AI
+                route = AppRoute.Chat(CHAT_ID_AI)
+                sendToAi("Поясни или ответь на это сообщение от ${msg.senderName}:\n«${msg.text}»", null, null)
+            }
+        )
+    }
+
     BackHandler(enabled = route !is AppRoute.List && callState.status == CallStatus.IDLE) { route = AppRoute.List }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        val isLandscapeSplit = maxWidth > maxHeight && maxWidth >= 560.dp
+        val baseDensity = LocalDensity.current
+
         AnimatedContent(
-            targetState = route,
+            targetState = isLandscapeSplit,
             transitionSpec = {
-                val springSpec = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 420f)
-                if (targetState !is AppRoute.List) (slideInHorizontally(springSpec) { it } + fadeIn(tween(180))) togetherWith (slideOutHorizontally(springSpec) { -it / 5 } + fadeOut(tween(160)))
-                else (slideInHorizontally(springSpec) { -it / 5 } + fadeIn(tween(180))) togetherWith (slideOutHorizontally(springSpec) { it } + fadeOut(tween(160)))
+                val dur = (440 * themeConfig.animationSpeed).toInt().coerceIn(260, 750)
+                (fadeIn(tween(dur)) + scaleIn(tween(dur), initialScale = 0.94f)) togetherWith
+                    (fadeOut(tween((dur * 0.7f).toInt())) + scaleOut(tween((dur * 0.7f).toInt()), targetScale = 1.04f))
             },
-            label = "appNav"
-        ) { currentRoute ->
-            when (currentRoute) {
-                is AppRoute.List -> ChatListScreen(
-                    chats = allChats,
-                    messagesByChat = messagesByChat,
-                    aiStatus = aiStatus,
-                    isLanActive = isLanActive || relayState == RelayConnectionState.CONNECTED,
-                    lanIp = lanIp,
-                    lanPort = lanPort,
-                    lanPeers = lanPeers,
-                    nickname = nickname,
-                    serverName = if (relayState == RelayConnectionState.CONNECTED) "$serverName • ☁️" else serverName,
-                    fingerprintEmojis = fingerprint,
-                    onIdentityChange = { n, s -> updateIdentity(n, s) },
-                    onAddManualPeer = { ip, port -> lanMessenger.addManualPeer(ip, port) },
-                    onCreateGroup = { name -> val gid = UUID.randomUUID().toString().take(8); knownGroups[gid] = name; storage.saveKnownGroup(gid, name); route = AppRoute.Chat("grp_$gid") },
-                    onCreateChannel = { name -> val chId = UUID.randomUUID().toString().take(8); val meta = ChannelMeta(chId, name, myShortId); knownChannels[chId] = meta; storage.saveChannel(meta); route = AppRoute.Chat("ch_$chId") },
-                    onTogglePinChat = { cid -> pinnedChats = if (cid in pinnedChats) pinnedChats - cid else pinnedChats + cid; persistPins() },
-                    onOpenSettings = { route = AppRoute.Settings },
-                    onChatClick = { clicked -> unreadCounts[clicked.id] = 0; route = AppRoute.Chat(clicked.id) },
-                    onOpenAiClick = { unreadCounts[CHAT_ID_AI] = 0; route = AppRoute.Chat(CHAT_ID_AI) },
-                    onOpenSavedClick = { unreadCounts[CHAT_ID_SAVED] = 0; route = AppRoute.Chat(CHAT_ID_SAVED) }
+            label = "orientationTransition"
+        ) { landscape ->
+            if (landscape) {
+                val compactDensity = Density(
+                    density = baseDensity.density * themeConfig.compactLandscapeScale,
+                    fontScale = baseDensity.fontScale
                 )
+                CompositionLocalProvider(LocalDensity provides compactDensity) {
+                    if (route is AppRoute.Settings) {
+                        SettingsScreen(
+                            config = themeConfig,
+                            nickname = nickname,
+                            serverName = serverName,
+                            lanIp = lanIp,
+                            lanPort = lanPort,
+                            fingerprintEmojis = fingerprint,
+                            relayState = relayState,
+                            storage = storage,
+                            onIdentityChange = { n, s -> updateIdentity(n, s) },
+                            onConfigChange = onThemeConfigChange,
+                            onBack = { route = AppRoute.List }
+                        )
+                    } else {
+                        val activeId = (route as? AppRoute.Chat)?.chatId ?: selectedChatId
+                        val activeChat = allChats.firstOrNull { it.id == activeId } ?: allChats.firstOrNull()
 
-                is AppRoute.Settings -> SettingsScreen(
-                    config = themeConfig,
-                    nickname = nickname,
-                    serverName = serverName,
-                    lanIp = lanIp,
-                    lanPort = lanPort,
-                    fingerprintEmojis = fingerprint,
-                    relayState = relayState,
-                    onIdentityChange = { n, s -> updateIdentity(n, s) },
-                    onConfigChange = onThemeConfigChange,
-                    onBack = { route = AppRoute.List }
-                )
+                        val flipStiffness = (145f / themeConfig.animationSpeed).coerceIn(85f, 260f)
+                        val flipProgress by animateFloatAsState(
+                            targetValue = if (isListOnRight) 1f else 0f,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = flipStiffness),
+                            label = "splitFlip"
+                        )
+                        val midArc = sin(flipProgress * PI).toFloat()
 
-                is AppRoute.Chat -> {
-                    val chat = allChats.firstOrNull { it.id == currentRoute.chatId }
-                    if (chat == null) route = AppRoute.List
-                    else ChatScreen(
-                        chat = chat,
-                        messages = messagesByChat[chat.id] ?: emptyList(),
-                        pinnedMessageId = pinnedMessages[chat.id],
-                        aiStatus = aiStatus,
-                        isAiGenerating = isAiGenerating,
-                        voicePlayback = voicePlayback,
-                        aiSystemPrompt = themeConfig.aiSystemPrompt,
-                        onBack = { route = AppRoute.List },
-                        onPickAttachmentMeta = { uri -> storage.readAttachmentMeta(uri) },
-                        onStartVoiceRecord = { voiceManager.startRecording() },
-                        onStopVoiceRecord = { discard ->
-                            voiceManager.stopRecording(discard)?.let { (file, sec) -> AttachmentInfo(file.name, file.absolutePath, "audio/mp4", file.length(), isVoice = true, durationSec = sec) }
-                        },
-                        onToggleVoicePlay = { msgId, path -> voiceManager.togglePlay(msgId, path) },
-                        onSeekVoice = { msgId, frac -> voiceManager.seekTo(msgId, frac) },
-                        onPinMessage = { msgId -> if (msgId == null) pinnedMessages.remove(chat.id) else pinnedMessages[chat.id] = msgId; persistPins() },
-                        onSendPoll = { poll ->
-                            val msgId = UUID.randomUUID().toString()
-                            upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = if (chat.type == ChatType.CHANNEL_LAN) chat.title else nickname, text = "", isFromMe = true, poll = poll, isEncrypted = chat.type != ChatType.SAVED))
-                            scope.launch {
-                                when (chat.type) {
-                                    ChatType.LOCAL_LAN -> {
-                                        val pid = chat.id.removePrefix("lan_")
-                                        val lanPeer = lanPeers.firstOrNull { it.id == pid }
-                                        val sentLan = lanPeer != null && lanMessenger.sendPollMessage(lanPeer, msgId, poll)
-                                        if (!sentLan && themeConfig.relayEnabled) relayClient.sendDirectPoll(pid, msgId, poll)
-                                    }
-                                    ChatType.GROUP_LAN -> {
-                                        val gid = chat.id.removePrefix("grp_")
-                                        lanPeers.forEach { lanMessenger.sendPollMessage(it, msgId, poll, groupId = gid, groupName = chat.title) }
-                                        if (themeConfig.relayEnabled) relayClient.sendRoomPoll(chat.id, chat.title, false, msgId, poll)
-                                    }
-                                    ChatType.CHANNEL_LAN -> {
-                                        val cid = chat.id.removePrefix("ch_")
-                                        lanPeers.forEach { lanMessenger.sendPollMessage(it, msgId, poll, channelId = cid, channelName = chat.title) }
-                                        if (themeConfig.relayEnabled) relayClient.sendRoomPoll(chat.id, chat.title, true, msgId, poll)
-                                    }
-                                    else -> Unit
-                                }
-                            }
-                        },
-                        onVotePoll = { msg, optIdx ->
-                            val p = msg.poll ?: return@ChatScreen
-                            val already = optIdx in p.myVotes
-                            val changes = mutableListOf<Pair<Int, Int>>()
-                            val nextVotes = p.votes.toMutableMap()
-                            val nextMy = p.myVotes.toMutableSet()
-                            if (already) {
-                                nextMy.remove(optIdx)
-                                val v = ((nextVotes[optIdx] ?: 0) - 1).coerceAtLeast(0)
-                                if (v == 0) nextVotes.remove(optIdx) else nextVotes[optIdx] = v
-                                changes.add(optIdx to -1)
-                            } else {
-                                if (!p.allowsMultiple && nextMy.isNotEmpty()) {
-                                    nextMy.toList().forEach { prev ->
-                                        nextMy.remove(prev)
-                                        val v = ((nextVotes[prev] ?: 0) - 1).coerceAtLeast(0)
-                                        if (v == 0) nextVotes.remove(prev) else nextVotes[prev] = v
-                                        changes.add(prev to -1)
-                                    }
-                                }
-                                nextMy.add(optIdx)
-                                nextVotes[optIdx] = (nextVotes[optIdx] ?: 0) + 1
-                                changes.add(optIdx to 1)
-                            }
-                            upsertMessage(chat.id, msg.copy(poll = p.copy(votes = nextVotes, myVotes = nextMy)), countUnread = false)
-                            scope.launch {
-                                changes.forEach { (idx, delta) ->
-                                    when (chat.type) {
-                                        ChatType.LOCAL_LAN -> {
-                                            val pid = chat.id.removePrefix("lan_")
-                                            val lanPeer = lanPeers.firstOrNull { it.id == pid }
-                                            val ok = lanPeer != null && lanMessenger.sendPollVote(lanPeer, msg.id, idx, delta)
-                                            if (!ok && themeConfig.relayEnabled) relayClient.sendDirectPollVote(pid, msg.id, idx, delta)
-                                        }
-                                        ChatType.GROUP_LAN -> {
-                                            val gid = chat.id.removePrefix("grp_")
-                                            lanPeers.forEach { lanMessenger.sendPollVote(it, msg.id, idx, delta, groupId = gid) }
-                                            if (themeConfig.relayEnabled) relayClient.sendRoomPollVote(chat.id, false, msg.id, idx, delta)
-                                        }
-                                        ChatType.CHANNEL_LAN -> {
-                                            val cid = chat.id.removePrefix("ch_")
-                                            lanPeers.forEach { lanMessenger.sendPollVote(it, msg.id, idx, delta, channelId = cid) }
-                                            if (themeConfig.relayEnabled) relayClient.sendRoomPollVote(chat.id, true, msg.id, idx, delta)
-                                        }
-                                        else -> Unit
-                                    }
-                                }
-                            }
-                        },
-                        onToggleReaction = { msg, emoji ->
-                            val already = emoji in msg.myReactions
-                            val delta = if (already) -1 else 1
-                            val nextMy = if (already) msg.myReactions - emoji else msg.myReactions + emoji
-                            val nextMap = msg.reactions.toMutableMap()
-                            val nextCnt = ((nextMap[emoji] ?: 0) + delta).coerceAtLeast(0)
-                            if (nextCnt == 0) nextMap.remove(emoji) else nextMap[emoji] = nextCnt
-                            upsertMessage(chat.id, msg.copy(reactions = nextMap, myReactions = nextMy), countUnread = false)
-                            scope.launch {
-                                when (chat.type) {
-                                    ChatType.LOCAL_LAN -> {
-                                        val pid = chat.id.removePrefix("lan_")
-                                        val lanPeer = lanPeers.firstOrNull { it.id == pid }
-                                        val ok = lanPeer != null && lanMessenger.sendReaction(lanPeer, msg.id, emoji, delta)
-                                        if (!ok && themeConfig.relayEnabled) relayClient.sendDirectReaction(pid, msg.id, emoji, delta)
-                                    }
-                                    ChatType.GROUP_LAN -> {
-                                        val gid = chat.id.removePrefix("grp_")
-                                        lanPeers.forEach { lanMessenger.sendReaction(it, msg.id, emoji, delta, groupId = gid) }
-                                        if (themeConfig.relayEnabled) relayClient.sendRoomReaction(chat.id, false, msg.id, emoji, delta)
-                                    }
-                                    ChatType.CHANNEL_LAN -> {
-                                        val cid = chat.id.removePrefix("ch_")
-                                        lanPeers.forEach { lanMessenger.sendReaction(it, msg.id, emoji, delta, channelId = cid) }
-                                        if (themeConfig.relayEnabled) relayClient.sendRoomReaction(chat.id, true, msg.id, emoji, delta)
-                                    }
-                                    else -> Unit
-                                }
-                            }
-                        },
-                        onStartAudioCall = {
-                            val peer = lanPeers.firstOrNull { "lan_${it.id}" == chat.id }
-                            if (peer != null) lanMessenger.startCall(peer)
-                            else Toast.makeText(context, "Звонки пока работают только в одной Wi-Fi сети", Toast.LENGTH_SHORT).show()
-                        },
-                        onSendMessage = { text, reply, attachment ->
-                            when (chat.type) {
-                                ChatType.AI -> sendToAi(text, reply, attachment)
-                                ChatType.SAVED -> {
-                                    val msgId = UUID.randomUUID().toString()
-                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment))
-                                    if (attachment != null && attachment.localPath.isEmpty()) {
-                                        scope.launch { updateTransferProgress(chat.id, msgId, null, null, storage.copyUriToLocal(attachment)) }
-                                    }
-                                }
-                                ChatType.LOCAL_LAN -> {
-                                    val pid = chat.id.removePrefix("lan_")
-                                    val lanPeer = lanPeers.firstOrNull { it.id == pid }
-                                    val msgId = UUID.randomUUID().toString()
-                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true))
-                                    scope.launch {
-                                        if (attachment != null) {
-                                            if (lanPeer != null) {
-                                                val ok = lanMessenger.sendFileMessage(lanPeer, msgId, text, attachment) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
-                                                updateTransferProgress(chat.id, msgId, null, null)
-                                                if (!ok) Toast.makeText(context, "Ошибка локальной передачи файла", Toast.LENGTH_SHORT).show()
-                                            } else if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED) {
-                                                if (attachment.sizeBytes > RelayClient.MAX_DIRECT_FILE_BYTES) {
-                                                    updateTransferProgress(chat.id, msgId, null, null)
-                                                    Toast.makeText(context, "Через интернет пока до 15 МБ. Большие файлы передавай по Wi-Fi.", Toast.LENGTH_LONG).show()
-                                                } else {
-                                                    val ok = relayClient.sendDirectFile(pid, msgId, text, attachment) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
-                                                    updateTransferProgress(chat.id, msgId, null, null)
-                                                    if (!ok) Toast.makeText(context, "Не удалось отправить файл через облако", Toast.LENGTH_SHORT).show()
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(isListOnRight, themeConfig.hapticsEnabled) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        var totalDx = 0f
+                                        var totalDy = 0f
+                                        var triggered = false
+                                        val thresholdPx = 115.dp.toPx()
+
+                                        while (true) {
+                                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                            val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) break
+                                            val delta = change.position - change.previousPosition
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+
+                                            if (!triggered && abs(totalDx) > thresholdPx && abs(totalDx) > abs(totalDy) * 1.85f) {
+                                                if (!isListOnRight && totalDx > thresholdPx) {
+                                                    isListOnRight = true
+                                                    triggered = true
+                                                    if (themeConfig.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                } else if (isListOnRight && totalDx < -thresholdPx && down.position.x > size.width * 0.55f) {
+                                                    isListOnRight = false
+                                                    triggered = true
+                                                    if (themeConfig.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 }
-                                            } else {
-                                                updateTransferProgress(chat.id, msgId, null, null)
-                                                Toast.makeText(context, "Нет связи ни по Wi-Fi, ни с облаком", Toast.LENGTH_SHORT).show()
-                                            }
-                                        } else {
-                                            val sentLan = lanPeer != null && lanMessenger.sendTextMessage(lanPeer, msgId, text)
-                                            if (!sentLan) {
-                                                if (themeConfig.relayEnabled) relayClient.sendDirectText(pid, msgId, text)
-                                                else Toast.makeText(context, "Собеседник не в локальной сети, а облако выключено", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     }
                                 }
-                                ChatType.GROUP_LAN -> {
-                                    val groupId = chat.id.removePrefix("grp_")
-                                    val msgId = UUID.randomUUID().toString()
-                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true))
-                                    scope.launch {
-                                        if (attachment != null) {
-                                            lanPeers.forEach { peer ->
-                                                lanMessenger.sendFileMessage(peer, msgId, text, attachment, groupId = groupId, groupName = chat.title) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
-                                            }
-                                            if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED && attachment.sizeBytes <= RelayClient.MAX_ROOM_FILE_BYTES) {
-                                                relayClient.sendRoomFile(chat.id, chat.title, false, msgId, text, attachment) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
-                                            }
-                                            updateTransferProgress(chat.id, msgId, null, null)
-                                        } else {
-                                            lanPeers.forEach { peer -> lanMessenger.sendTextMessage(peer, msgId, text, groupId = groupId, groupName = chat.title) }
-                                            if (themeConfig.relayEnabled) relayClient.sendRoomText(chat.id, chat.title, false, msgId, text)
-                                        }
+                        ) {
+                            val density = LocalDensity.current
+                            val listWidthDp = (maxWidth * 0.34f).coerceIn(220.dp, 360.dp)
+                            val chatWidthDp = maxWidth - listWidthDp
+                            val listWidthPx = with(density) { listWidthDp.toPx() }
+                            val chatWidthPx = with(density) { chatWidthDp.toPx() }
+
+                            // Панель чата (уходит слегка вглубь во время переворота)
+                            Box(
+                                modifier = Modifier
+                                    .width(chatWidthDp)
+                                    .fillMaxHeight()
+                                    .offset { IntOffset(((1f - flipProgress) * listWidthPx).roundToInt(), 0) }
+                                    .zIndex(1f)
+                                    .graphicsLayer {
+                                        val sc = 1f - 0.045f * midArc
+                                        scaleX = sc
+                                        scaleY = sc
+                                        alpha = 1f - 0.14f * midArc
                                     }
-                                }
-                                ChatType.CHANNEL_LAN -> {
-                                    val chId = chat.id.removePrefix("ch_")
-                                    val msgId = UUID.randomUUID().toString()
-                                    upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = chat.title, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (attachment != null) 0f else null, isEncrypted = true))
-                                    scope.launch {
-                                        if (attachment != null) {
-                                            lanPeers.forEach { peer ->
-                                                lanMessenger.sendFileMessage(peer, msgId, text, attachment, channelId = chId, channelName = chat.title) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
-                                            }
-                                            if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED && attachment.sizeBytes <= RelayClient.MAX_ROOM_FILE_BYTES) {
-                                                relayClient.sendRoomFile(chat.id, chat.title, true, msgId, text, attachment) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
-                                            }
-                                            updateTransferProgress(chat.id, msgId, null, null)
-                                        } else {
-                                            lanPeers.forEach { peer -> lanMessenger.sendTextMessage(peer, msgId, text, channelId = chId, channelName = chat.title) }
-                                            if (themeConfig.relayEnabled) relayClient.sendRoomText(chat.id, chat.title, true, msgId, text)
-                                        }
+                            ) {
+                                if (activeChat != null) {
+                                    RenderChatPane(chat = activeChat, showBack = false)
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Text("Выбери чат", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
-                        },
-                        onStopAi = { aiJob?.cancel(); isAiGenerating = false },
-                        onDeleteMessage = { msg ->
-                            messagesByChat[chat.id] = (messagesByChat[chat.id] ?: emptyList()).filterNot { it.id == msg.id }
-                            if (pinnedMessages[chat.id] == msg.id) { pinnedMessages.remove(chat.id); persistPins() }
-                            persistAll()
-                        },
-                        onOpenVoltAi = { VoltAiClient.launchVoltAi(context) }
-                    )
+
+                            // Лента чатов (плавно перелетает слева направо и обратно)
+                            Box(
+                                modifier = Modifier
+                                    .width(listWidthDp)
+                                    .fillMaxHeight()
+                                    .offset { IntOffset((flipProgress * chatWidthPx).roundToInt(), 0) }
+                                    .zIndex(2f)
+                                    .graphicsLayer {
+                                        val sc = 1f - 0.025f * midArc
+                                        scaleX = sc
+                                        scaleY = sc
+                                        shadowElevation = 24f * midArc
+                                    }
+                            ) {
+                                RenderChatList { clicked ->
+                                    unreadCounts[clicked.id] = 0
+                                    selectedChatId = clicked.id
+                                    route = AppRoute.Chat(clicked.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                val navStiffness = (240f / themeConfig.animationSpeed).coerceIn(130f, 440f)
+                AnimatedContent(
+                    targetState = route,
+                    transitionSpec = {
+                        val sp = spring<IntOffset>(dampingRatio = 0.86f, stiffness = navStiffness)
+                        val dur = (240 * themeConfig.animationSpeed).toInt().coerceIn(140, 420)
+                        if (targetState !is AppRoute.List) {
+                            (slideInHorizontally(sp) { it } + fadeIn(tween(dur))) togetherWith
+                                (slideOutHorizontally(sp) { -it / 4 } + fadeOut(tween((dur * 0.8f).toInt())))
+                        } else {
+                            (slideInHorizontally(sp) { -it / 4 } + fadeIn(tween(dur))) togetherWith
+                                (slideOutHorizontally(sp) { it } + fadeOut(tween((dur * 0.8f).toInt())))
+                        }
+                    },
+                    label = "portraitNav"
+                ) { currentRoute ->
+                    when (currentRoute) {
+                        is AppRoute.List -> RenderChatList { clicked ->
+                            unreadCounts[clicked.id] = 0
+                            selectedChatId = clicked.id
+                            route = AppRoute.Chat(clicked.id)
+                        }
+
+                        is AppRoute.Settings -> SettingsScreen(
+                            config = themeConfig,
+                            nickname = nickname,
+                            serverName = serverName,
+                            lanIp = lanIp,
+                            lanPort = lanPort,
+                            fingerprintEmojis = fingerprint,
+                            relayState = relayState,
+                            storage = storage,
+                            onIdentityChange = { n, s -> updateIdentity(n, s) },
+                            onConfigChange = onThemeConfigChange,
+                            onBack = { route = AppRoute.List }
+                        )
+
+                        is AppRoute.Chat -> {
+                            val chat = allChats.firstOrNull { it.id == currentRoute.chatId }
+                            if (chat == null) route = AppRoute.List
+                            else RenderChatPane(chat = chat, showBack = true)
+                        }
+                    }
                 }
             }
         }
 
         AnimatedVisibility(
             visible = callState.status != CallStatus.IDLE,
-            enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = 400f)) { it } + fadeIn(tween(180)),
-            exit = slideOutVertically(spring(dampingRatio = 0.9f, stiffness = 420f)) { it } + fadeOut(tween(160))
+            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 300f)) { it } + fadeIn(tween(220)),
+            exit = slideOutVertically(spring(dampingRatio = 0.88f, stiffness = 340f)) { it } + fadeOut(tween(180))
         ) {
             CallOverlay(
                 state = callState,

@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -15,9 +16,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.voltage.messenger.model.AppThemeConfig
@@ -72,10 +75,57 @@ private fun presetColorScheme(preset: Int, dark: Boolean): ColorScheme = when (p
     )
 }
 
+fun resolveFontFamily(preset: Int): FontFamily = when (preset) {
+    1 -> FontFamily.SansSerif
+    2 -> FontFamily.Monospace
+    3 -> FontFamily.Serif
+    else -> FontFamily.Default
+}
+
+private fun buildCustomTypography(preset: Int, scale: Float): Typography {
+    val base = Typography()
+    val ff = resolveFontFamily(preset)
+    val s = scale.coerceIn(0.85f, 1.25f)
+    return Typography(
+        displayLarge = base.displayLarge.copy(fontFamily = ff, fontSize = base.displayLarge.fontSize * s),
+        headlineMedium = base.headlineMedium.copy(fontFamily = ff, fontSize = base.headlineMedium.fontSize * s),
+        titleLarge = base.titleLarge.copy(fontFamily = ff, fontSize = base.titleLarge.fontSize * s),
+        titleMedium = base.titleMedium.copy(fontFamily = ff, fontSize = base.titleMedium.fontSize * s),
+        titleSmall = base.titleSmall.copy(fontFamily = ff, fontSize = base.titleSmall.fontSize * s),
+        bodyLarge = base.bodyLarge.copy(fontFamily = ff, fontSize = base.bodyLarge.fontSize * s),
+        bodyMedium = base.bodyMedium.copy(fontFamily = ff, fontSize = base.bodyMedium.fontSize * s),
+        bodySmall = base.bodySmall.copy(fontFamily = ff, fontSize = base.bodySmall.fontSize * s),
+        labelLarge = base.labelLarge.copy(fontFamily = ff, fontSize = base.labelLarge.fontSize * s),
+        labelMedium = base.labelMedium.copy(fontFamily = ff, fontSize = base.labelMedium.fontSize * s),
+        labelSmall = base.labelSmall.copy(fontFamily = ff, fontSize = base.labelSmall.fontSize * s)
+    )
+}
+
+fun outgoingBubbleBrush(gradientPreset: Int, scheme: ColorScheme): Brush = when (gradientPreset) {
+    0 -> Brush.linearGradient(listOf(scheme.primaryContainer, scheme.primaryContainer))
+    2 -> Brush.linearGradient(listOf(Color(0xFF0284C7), Color(0xFF2563EB)))
+    3 -> Brush.linearGradient(listOf(Color(0xFFEA580C), Color(0xFFDB2777)))
+    4 -> Brush.linearGradient(listOf(Color(0xFF059669), Color(0xFF0D9488)))
+    5 -> Brush.linearGradient(listOf(Color(0xFF7C3AED), Color(0xFF4F46E5)))
+    else -> Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer))
+}
+
+fun outgoingBubbleTextColor(gradientPreset: Int, scheme: ColorScheme): Color = when (gradientPreset) {
+    2, 3, 4, 5 -> Color.White
+    else -> scheme.onPrimaryContainer
+}
+
+fun chatWallpaperBrush(style: Int, scheme: ColorScheme): Brush = when (style) {
+    0 -> Brush.verticalGradient(listOf(scheme.surface, scheme.surface))
+    2 -> Brush.linearGradient(listOf(scheme.surface, scheme.primaryContainer.copy(alpha = 0.24f), scheme.tertiaryContainer.copy(alpha = 0.22f)))
+    3 -> Brush.verticalGradient(listOf(scheme.surfaceContainerLowest, scheme.secondaryContainer.copy(alpha = 0.28f), scheme.surface))
+    else -> Brush.verticalGradient(listOf(scheme.surface, scheme.surfaceContainerLow, scheme.primaryContainer.copy(alpha = 0.14f)))
+}
+
 @Composable
 fun VoltMessengerTheme(
     config: AppThemeConfig = AppThemeConfig(),
-    designStyle: UiDesignStyle = UiDesignStyle.MATERIAL_YOU,
+    designStyle: UiDesignStyle = if (config.blurEnabled) UiDesignStyle.LIQUID_GLASS else UiDesignStyle.MATERIAL_YOU,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -91,12 +141,15 @@ fun VoltMessengerTheme(
         presetColorScheme(config.accentPreset, darkTheme)
     }
 
+    val typography = buildCustomTypography(config.fontFamilyPreset, config.fontScale)
+
     CompositionLocalProvider(
         LocalDesignStyle provides designStyle,
         LocalThemeConfig provides config
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
+            typography = typography,
             content = content
         )
     }
@@ -111,15 +164,18 @@ fun AppSurface(
     tonalElevation: Dp = 0.dp,
     content: @Composable () -> Unit
 ) {
+    val cfg = LocalThemeConfig.current
     val style = LocalDesignStyle.current
-    val border = if (style == UiDesignStyle.LIQUID_GLASS) {
-        BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+    val isGlass = style == UiDesignStyle.LIQUID_GLASS && cfg.blurEnabled
+    val alpha = if (isGlass) (0.86f - cfg.blurIntensity * 0.28f).coerceIn(0.50f, 0.88f) else 1f
+    val border = if (isGlass) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     } else null
 
     Surface(
         modifier = modifier,
         shape = shape,
-        color = if (style == UiDesignStyle.LIQUID_GLASS) color.copy(alpha = 0.55f) else color,
+        color = color.copy(alpha = alpha),
         contentColor = contentColor,
         tonalElevation = tonalElevation,
         border = border,
