@@ -280,6 +280,7 @@ fun VoltMessengerApp(
         persistAll()
     }
 
+
     val videoStudioRef = remember { arrayOfNulls<VideoStudioManager>(1) }
 
     fun handleIncomingNetworkEvent(ev: IncomingLanEvent) {
