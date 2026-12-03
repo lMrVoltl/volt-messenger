@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -163,6 +164,8 @@ fun ChatScreen(
     voicePlayback: VoicePlaybackState,
     aiSystemPrompt: String,
     showBackButton: Boolean = true,
+    isFloatingWindow: Boolean = false,
+    onOpenInFloatingWindow: (() -> Unit)? = null,
     airdropTriggerTick: Int = 0,
     availableForwardChats: List<ChatRoom> = emptyList(),
     onBack: () -> Unit,
@@ -317,11 +320,10 @@ fun ChatScreen(
                 }
                 .then(if (modalBlurDp > 0.dp) Modifier.blur(modalBlurDp) else Modifier)
                 .background(chatWallpaperBrush(cfg.wallpaperStyle, scheme))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
+                .then(if (isFloatingWindow) Modifier else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())
         ) {
             // Шапка чата (Frosted Material You)
+            if (!isFloatingWindow) {
             AppSurface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
@@ -384,6 +386,11 @@ fun ChatScreen(
                             )
                         }
 
+                        if (onOpenInFloatingWindow != null) {
+                            IconButton(onClick = onOpenInFloatingWindow) {
+                                Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "В плавающем окне")
+                            }
+                        }
                         IconButton(onClick = { isSearchOpen = true }) {
                             Icon(Icons.Rounded.Search, contentDescription = "Поиск")
                         }
@@ -404,6 +411,7 @@ fun ChatScreen(
                         }
                     }
                 }
+            }
             }
 
             // Закреплённое сообщение

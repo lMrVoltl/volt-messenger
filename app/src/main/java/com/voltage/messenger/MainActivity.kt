@@ -89,6 +89,7 @@ import com.voltage.messenger.model.ReplyPreview
 import com.voltage.messenger.ui.screens.CallOverlay
 import com.voltage.messenger.ui.screens.ChatListScreen
 import com.voltage.messenger.ui.screens.ChatScreen
+import com.voltage.messenger.ui.screens.FloatingChatWindow
 import com.voltage.messenger.ui.screens.SettingsScreen
 import com.voltage.messenger.ui.theme.VoltMessengerTheme
 import kotlinx.coroutines.Job
@@ -184,6 +185,8 @@ fun VoltMessengerApp(
     var route by remember { mutableStateOf<AppRoute>(AppRoute.List) }
     var selectedChatId by rememberSaveable { mutableStateOf(CHAT_ID_SAVED) }
     var isListOnRight by rememberSaveable { mutableStateOf(false) }
+    var floatingChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isFloatingMinimized by rememberSaveable { mutableStateOf(false) }
 
     var isAppInForeground by remember { mutableStateOf(true) }
     var aiStatus by remember { mutableStateOf(VoltAiStatus.CHECKING) }
@@ -235,7 +238,7 @@ fun VoltMessengerApp(
         } else {
             messagesByChat[chatId] = current + msg
             val activeChat = (route as? AppRoute.Chat)?.chatId
-            if (countUnread && activeChat != chatId && !msg.isFromMe) unreadCounts[chatId] = (unreadCounts[chatId] ?: 0) + 1
+            if (countUnread && activeChat != chatId && (floatingChatId != chatId || isFloatingMinimized) && !msg.isFromMe) unreadCounts[chatId] = (unreadCounts[chatId] ?: 0) + 1
         }
         if (msg.transferProgress == null) persistAll()
     }
@@ -631,7 +634,7 @@ fun VoltMessengerApp(
     }
 
     @Composable
-    fun RenderChatPane(chat: ChatRoom, showBack: Boolean) {
+    fun RenderChatPane(chat: ChatRoom, showBack: Boolean, isFloating: Boolean = false) {
         ChatScreen(
             chat = chat,
             messages = messagesByChat[chat.id] ?: emptyList(),
@@ -641,6 +644,15 @@ fun VoltMessengerApp(
             voicePlayback = voicePlayback,
             aiSystemPrompt = themeConfig.aiSystemPrompt,
             showBackButton = showBack,
+            isFloatingWindow = isFloating,
+            onOpenInFloatingWindow = if (isFloating) null else {
+                {
+                    floatingChatId = chat.id
+                    isFloatingMinimized = false
+                    unreadCounts[chat.id] = 0
+                    if (route is AppRoute.Chat) route = AppRoute.List
+                }
+            },
             airdropTriggerTick = completedTransferTicks[chat.id] ?: 0,
             availableForwardChats = allChats.filter { it.id != chat.id },
             onBack = { route = AppRoute.List },
@@ -964,7 +976,42 @@ fun VoltMessengerApp(
             }
         }
 
+        val floatingChat = floatingChatId?.let { fid -> allChats.firstOrNull { it.id == fid } }
+        if (floatingChat != null) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(50f)) {
+                FloatingChatWindow(
+                    chat = floatingChat,
+                    allChats = allChats,
+                    isMinimized = isFloatingMinimized,
+                    unreadCount = unreadCounts[floatingChat.id] ?: 0,
+                    onToggleMinimize = {
+                        isFloatingMinimized = !isFloatingMinimized
+                        if (!isFloatingMinimized) unreadCounts[floatingChat.id] = 0
+                    },
+                    onExpandToMain = {
+                        floatingChatId = null
+                        isFloatingMinimized = false
+                        selectedChatId = floatingChat.id
+                        unreadCounts[floatingChat.id] = 0
+                        route = AppRoute.Chat(floatingChat.id)
+                    },
+                    onSwitchChat = { newId ->
+                        floatingChatId = newId
+                        unreadCounts[newId] = 0
+                    },
+                    onClose = {
+                        floatingChatId = null
+                        isFloatingMinimized = false
+                    },
+                    content = {
+                        RenderChatPane(chat = floatingChat, showBack = false, isFloating = true)
+                    }
+                )
+            }
+        }
+
         AnimatedVisibility(
+            modifier = Modifier.zIndex(60f),
             visible = callState.status != CallStatus.IDLE,
             enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 300f)) { it } + fadeIn(tween(220)),
             exit = slideOutVertically(spring(dampingRatio = 0.88f, stiffness = 340f)) { it } + fadeOut(tween(180))
