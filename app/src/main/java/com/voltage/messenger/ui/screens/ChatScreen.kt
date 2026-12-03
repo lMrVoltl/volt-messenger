@@ -351,7 +351,7 @@ fun ChatScreen(
                             )
                             Text(
                                 text = if (chat.type == ChatType.AI) {
-                                    if (isAiGenerating) "Volt AI печатает..." else aiStatus.title
+                                    if (isAiGenerating) "Volt AI печатает..." else when (aiStatus) { VoltAiStatus.READY -> "Локальный сервер готов"; VoltAiStatus.CHECKING -> "Проверка Volt AI..."; VoltAiStatus.SERVER_OFFLINE -> "Сервер выключен"; else -> "Volt AI не установлен" }
                                 } else chat.subtitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (chat.isOnline) scheme.primary else scheme.onSurfaceVariant,
