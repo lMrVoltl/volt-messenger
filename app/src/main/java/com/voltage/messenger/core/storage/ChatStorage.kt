@@ -2,6 +2,7 @@ package com.voltage.messenger.core.storage
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -146,6 +147,7 @@ class ChatStorage(private val context: Context) {
 
     fun readAttachmentMeta(uri: Uri): AttachmentInfo? {
         return try {
+            try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             val cr = context.contentResolver
             var displayName = "file_${System.currentTimeMillis()}"
             var sizeBytes = 0L
@@ -172,6 +174,49 @@ class ChatStorage(private val context: Context) {
             outFile.outputStream().use { out -> inp.copyTo(out, 256 * 1024) }
         }
         info.copy(localPath = outFile.absolutePath, sizeBytes = outFile.length())
+    }
+
+    suspend fun copyUriToLocalWithProgress(
+        info: AttachmentInfo,
+        onProgress: (Float, Float) -> Unit
+    ): AttachmentInfo = withContext(Dispatchers.IO) {
+        if (info.localPath.isNotEmpty() && File(info.localPath).exists()) {
+            onProgress(1f, 0f)
+            return@withContext info
+        }
+        val uriStr = info.uriString ?: return@withContext info
+        val uri = Uri.parse(uriStr)
+        val safeName = "${System.currentTimeMillis()}_${info.name.replace(Regex("[^a-zA-Z0-9а-яА-ЯёЁ._-]"), "_")}"
+        val outFile = File(attachmentsDir, safeName)
+        val total = info.sizeBytes.coerceAtLeast(1L)
+        var copied = 0L
+        val startedAt = System.currentTimeMillis()
+        var lastReport = 0L
+        try {
+            context.contentResolver.openInputStream(uri)?.use { inp ->
+                outFile.outputStream().use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    while (true) {
+                        val read = inp.read(buf)
+                        if (read <= 0) break
+                        out.write(buf, 0, read)
+                        copied += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport >= 80L) {
+                            val sec = ((now - startedAt).coerceAtLeast(1L)) / 1000f
+                            val mbps = (copied / (1024f * 1024f)) / sec
+                            onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 0.99f), mbps)
+                            lastReport = now
+                        }
+                    }
+                }
+            }
+            onProgress(1f, 0f)
+            info.copy(localPath = outFile.absolutePath, sizeBytes = outFile.length())
+        } catch (_: Exception) {
+            outFile.delete()
+            info
+        }
     }
 
     fun createIncomingFile(fileName: String): File {
@@ -304,7 +349,7 @@ class ChatStorage(private val context: Context) {
                     val o = arr.optJSONObject(i) ?: continue
                     val reply = o.optJSONObject("replyTo")?.let { ReplyPreview(it.optString("senderName"), it.optString("text")) }
                     val att = o.optJSONObject("attachment")?.let {
-                        AttachmentInfo(it.optString("name"), it.optString("localPath"), it.optString("mimeType", "application/octet-stream"), it.optLong("sizeBytes", 0L), isVoice = it.optBoolean("isVoice", false), durationSec = it.optInt("durationSec", 0))
+                        AttachmentInfo(it.optString("name"), it.optString("localPath"), it.optString("mimeType", "application/octet-stream"), it.optLong("sizeBytes", 0L), uriString = it.optString("uriString").ifBlank { null }, isVoice = it.optBoolean("isVoice", false), durationSec = it.optInt("durationSec", 0))
                     }
                     val poll = o.optJSONObject("poll")?.let { pObj ->
                         val opts = mutableListOf<String>()
@@ -360,7 +405,7 @@ class ChatStorage(private val context: Context) {
                     msg.forwardedFrom?.let { o.put("forwardedFrom", it) }
                     msg.replyTo?.let { o.put("replyTo", JSONObject().put("senderName", it.senderName).put("text", it.text)) }
                     msg.attachment?.let {
-                        o.put("attachment", JSONObject().put("name", it.name).put("localPath", it.localPath).put("mimeType", it.mimeType).put("sizeBytes", it.sizeBytes).put("isVoice", it.isVoice).put("durationSec", it.durationSec))
+                        o.put("attachment", JSONObject().put("name", it.name).put("localPath", it.localPath).put("mimeType", it.mimeType).put("sizeBytes", it.sizeBytes).put("uriString", it.uriString ?: "").put("isVoice", it.isVoice).put("durationSec", it.durationSec))
                     }
                     msg.poll?.let { p ->
                         o.put("poll", JSONObject().put("question", p.question).put("options", JSONArray().apply { p.options.forEach { put(it) } }).put("votes", JSONObject().apply { p.votes.forEach { (k, v) -> if (v > 0) put(k.toString(), v) } }).put("myVotes", JSONArray().apply { p.myVotes.forEach { put(it) } }).put("isAnonymous", p.isAnonymous).put("allowsMultiple", p.allowsMultiple))

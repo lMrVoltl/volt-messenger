@@ -163,6 +163,7 @@ fun ChatScreen(
     voicePlayback: VoicePlaybackState,
     aiSystemPrompt: String,
     showBackButton: Boolean = true,
+    airdropTriggerTick: Int = 0,
     availableForwardChats: List<ChatRoom> = emptyList(),
     onBack: () -> Unit,
     onPickAttachmentMeta: (Uri) -> AttachmentInfo?,
@@ -204,21 +205,28 @@ fun ChatScreen(
     var showPollDialog by remember { mutableStateOf(false) }
     var fullScreenImagePath by remember { mutableStateOf<String?>(null) }
 
-    // AirDrop-анимация при отправке файла
-    var airdropCounter by remember { mutableIntStateOf(0) }
+    // AirDrop-анимация срабатывает при ЗАВЕРШЕНИИ передачи файла
+    var lastPlayedAirdropTick by remember(chat.id) { mutableIntStateOf(airdropTriggerTick) }
     val airdropProgress = remember { Animatable(1f) }
 
-    LaunchedEffect(airdropCounter) {
-        if (airdropCounter > 0 && cfg.airdropEffectEnabled) {
-            if (cfg.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            airdropProgress.snapTo(0f)
-            airdropProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = (860 * cfg.animationSpeed).toInt().coerceIn(500, 1400),
-                    easing = FastOutSlowInEasing
+    LaunchedEffect(airdropTriggerTick) {
+        if (airdropTriggerTick > lastPlayedAirdropTick) {
+            lastPlayedAirdropTick = airdropTriggerTick
+            if (cfg.airdropEffectEnabled) {
+                if (cfg.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                airdropProgress.snapTo(0f)
+                launch {
+                    kotlinx.coroutines.delay((210 * cfg.animationSpeed).toLong().coerceIn(120L, 350L))
+                    if (cfg.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                airdropProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = (1180 * cfg.animationSpeed).toInt().coerceIn(720, 1800),
+                        easing = FastOutSlowInEasing
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -265,19 +273,33 @@ fun ChatScreen(
         }
         val att = pendingAttachment
         if (trimmed.isEmpty() && att == null) return
-        if (att != null) airdropCounter++
         onSendMessage(trimmed, pendingReply, att)
         inputText = ""
         pendingReply = null
         pendingAttachment = null
     }
 
-    val airdropWave = if (airdropProgress.value < 0.999f) sin(airdropProgress.value * PI).toFloat() else 0f
+    val airdropActive = airdropProgress.value < 0.999f && cfg.airdropEffectEnabled
+    val pWave = airdropProgress.value
+    val depthCurve = if (airdropActive) {
+        when {
+            pWave < 0.24f -> sin((pWave / 0.24f) * (PI / 2.0)).toFloat()
+            pWave < 0.72f -> {
+                val t = (pWave - 0.24f) / 0.48f
+                ((kotlin.math.cos(t * PI) * 0.5 + 0.5).toFloat() * 1.14f - 0.14f)
+            }
+            else -> {
+                val t = (pWave - 0.72f) / 0.28f
+                -0.14f * (1f - t)
+            }
+        }
+    } else 0f
+
     val modalBlurDp = if (cfg.blurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         when {
             fullScreenImagePath != null -> (14f * cfg.blurIntensity).dp
             selectedMessage != null || forwardSource != null || showPollDialog -> (8f * cfg.blurIntensity).dp
-            airdropWave > 0.01f -> (3.5f * airdropWave * cfg.blurIntensity).dp
+            airdropActive && depthCurve > 0.02f -> (11f * depthCurve * cfg.blurIntensity).dp
             else -> 0.dp
         }
     } else 0.dp
@@ -287,9 +309,11 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val sc = 1f - 0.028f * airdropWave
+                    val sc = 1f - 0.082f * depthCurve
                     scaleX = sc
                     scaleY = sc
+                    rotationX = 4.5f * depthCurve.coerceAtLeast(0f)
+                    cameraDistance = 14f * density
                 }
                 .then(if (modalBlurDp > 0.dp) Modifier.blur(modalBlurDp) else Modifier)
                 .background(chatWallpaperBrush(cfg.wallpaperStyle, scheme))
@@ -505,7 +529,6 @@ fun ChatScreen(
                                     val voiceAtt = onStopVoiceRecord(false)
                                     isRecordingVoice = false
                                     if (voiceAtt != null) {
-                                        airdropCounter++
                                         onSendMessage("", pendingReply, voiceAtt)
                                         pendingReply = null
                                     }
@@ -574,45 +597,81 @@ fun ChatScreen(
             }
         }
 
-        // Глубокий AirDrop-эффект (радиальная световая волна)
-        if (airdropProgress.value < 0.999f && cfg.airdropEffectEnabled) {
+        // Глубокий AirDrop-эффект (3-слойная световая волна + верхний импульс + свечение граней)
+        if (airdropActive) {
             val p = airdropProgress.value
             val primaryColor = scheme.primary
             val tertiaryColor = scheme.tertiary
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val origin = Offset(size.width * 0.5f, size.height * 0.90f)
-                val maxRadius = size.height * 1.28f
+                val origin = Offset(size.width * 0.5f, size.height * 0.04f)
+                val maxRadius = size.height * 1.45f
                 val r1 = maxRadius * p
-                val r2 = maxRadius * (p - 0.14f).coerceAtLeast(0f)
+                val r2 = maxRadius * (p - 0.11f).coerceAtLeast(0f)
+                val r3 = maxRadius * (p - 0.22f).coerceAtLeast(0f)
                 val fade = (1f - p).coerceIn(0f, 1f)
-                val rise = (p / 0.18f).coerceIn(0f, 1f)
+                val rise = (p / 0.14f).coerceIn(0f, 1f)
                 val alpha = fade * rise
 
+                // 1. Яркое световое ядро у верхнего края (как NameDrop / AirDrop)
+                val coreRadius = (size.width * (0.45f + 0.75f * p)).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            primaryColor.copy(alpha = 0.34f * alpha),
-                            tertiaryColor.copy(alpha = 0.16f * alpha),
+                            Color.White.copy(alpha = 0.65f * alpha),
+                            primaryColor.copy(alpha = 0.52f * alpha),
+                            tertiaryColor.copy(alpha = 0.24f * alpha),
                             Color.Transparent
                         ),
                         center = origin,
-                        radius = r1.coerceAtLeast(1f)
+                        radius = coreRadius
                     ),
-                    radius = r1,
+                    radius = coreRadius,
                     center = origin
                 )
-                drawCircle(
-                    color = primaryColor.copy(alpha = 0.55f * alpha),
-                    radius = r1,
-                    center = origin,
-                    style = Stroke(width = (10f * fade + 2f).dp.toPx())
-                )
-                if (r2 > 0f) {
+
+                // 2. Свечение граней экрана на пике погружения
+                val borderAlpha = (depthCurve.coerceAtLeast(0f) * 0.55f).coerceIn(0f, 0.55f)
+                if (borderAlpha > 0.01f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                primaryColor.copy(alpha = borderAlpha),
+                                Color.Transparent,
+                                tertiaryColor.copy(alpha = borderAlpha * 0.55f)
+                            )
+                        )
+                    )
+                }
+
+                // 3. Три расходящихся световых кольца с ореолом
+                if (r1 > 1f) {
                     drawCircle(
-                        color = tertiaryColor.copy(alpha = 0.38f * alpha),
+                        color = primaryColor.copy(alpha = 0.32f * alpha),
+                        radius = r1,
+                        center = origin,
+                        style = Stroke(width = (32f * fade + 6f).dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.72f * alpha),
+                        radius = r1,
+                        center = origin,
+                        style = Stroke(width = (4.5f * fade + 1.2f).dp.toPx())
+                    )
+                }
+                if (r2 > 1f) {
+                    drawCircle(
+                        color = tertiaryColor.copy(alpha = 0.55f * alpha),
                         radius = r2,
                         center = origin,
-                        style = Stroke(width = (5f * fade + 1f).dp.toPx())
+                        style = Stroke(width = (12f * fade + 2f).dp.toPx())
+                    )
+                }
+                if (r3 > 1f) {
+                    drawCircle(
+                        color = primaryColor.copy(alpha = 0.38f * alpha),
+                        radius = r3,
+                        center = origin,
+                        style = Stroke(width = (6f * fade + 1f).dp.toPx())
                     )
                 }
             }
@@ -1134,14 +1193,18 @@ private fun decodeScaledBitmap(path: String, maxDim: Int): ImageBitmap? {
 
 private fun openAttachmentFile(context: Context, att: AttachmentInfo) {
     try {
-        val f = File(att.localPath)
-        if (!f.exists()) {
+        val f = if (att.localPath.isNotEmpty()) File(att.localPath) else null
+        val uri = when {
+            f != null && f.exists() -> FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+            !att.uriString.isNullOrBlank() -> Uri.parse(att.uriString)
+            else -> null
+        }
+        if (uri == null) {
             Toast.makeText(context, "Файл ещё не загружен", Toast.LENGTH_SHORT).show()
             return
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, att.mimeType)
+            setDataAndType(uri, att.mimeType.ifBlank { "*/*" })
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)

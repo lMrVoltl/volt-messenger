@@ -205,6 +205,8 @@ fun VoltMessengerApp(
     val pinnedMessages = remember { mutableStateMapOf<String, String>().apply { putAll(initialPins.second) } }
 
     val unreadCounts = remember { mutableStateMapOf<String, Int>() }
+    val completedTransferTicks = remember { mutableStateMapOf<String, Int>() }
+    fun triggerAirdropFor(chatId: String) { completedTransferTicks[chatId] = (completedTransferTicks[chatId] ?: 0) + 1 }
     val knownPeers = remember { mutableStateMapOf<String, Pair<String, String>>().apply { putAll(storage.loadKnownPeers()) } }
     val knownGroups = remember { mutableStateMapOf<String, String>().apply { put(GROUP_ID_ROOM_ALL, "Общая комната"); putAll(storage.loadKnownGroups()) } }
     val knownChannels = remember { mutableStateMapOf<String, ChannelMeta>().apply { putAll(storage.loadChannels()) } }
@@ -295,6 +297,7 @@ fun VoltMessengerApp(
                         ),
                         preserveIfExists = true
                     )
+                    if (ev.attachment != null && ev.progress == null) triggerAirdropFor(chatId)
                     if (!isAppInForeground && ev.progress == null && themeConfig.notificationsEnabled) {
                         val preview = if (themeConfig.privateNotifications) {
                             "Новое сообщение"
@@ -500,9 +503,18 @@ fun VoltMessengerApp(
             ChatType.AI -> sendToAi(text, reply, attachment)
             ChatType.SAVED -> {
                 val msgId = UUID.randomUUID().toString()
-                upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, forwardedFrom = forwardedFrom))
-                if (attachment != null && attachment.localPath.isEmpty()) {
-                    scope.launch { updateTransferProgress(chat.id, msgId, null, null, storage.copyUriToLocal(attachment)) }
+                val needsCopy = attachment != null && attachment.localPath.isEmpty()
+                upsertMessage(chat.id, ChatMessage(id = msgId, chatId = chat.id, senderName = nickname, text = text, isFromMe = true, replyTo = reply, attachment = attachment, transferProgress = if (needsCopy) 0f else null, forwardedFrom = forwardedFrom))
+                if (needsCopy && attachment != null) {
+                    scope.launch {
+                        val ready = storage.copyUriToLocalWithProgress(attachment) { p, mbps ->
+                            scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) }
+                        }
+                        updateTransferProgress(chat.id, msgId, null, null, ready)
+                        triggerAirdropFor(chat.id)
+                    }
+                } else if (attachment != null) {
+                    triggerAirdropFor(chat.id)
                 }
             }
             ChatType.LOCAL_LAN -> {
@@ -516,7 +528,7 @@ fun VoltMessengerApp(
                         if (lanPeer != null) {
                             val ok = lanMessenger.sendFileMessage(lanPeer, msgId, text, readyAtt) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
                             updateTransferProgress(chat.id, msgId, null, null)
-                            if (!ok) Toast.makeText(context, "Ошибка локальной передачи файла", Toast.LENGTH_SHORT).show()
+                            if (ok) triggerAirdropFor(chat.id) else Toast.makeText(context, "Ошибка локальной передачи файла", Toast.LENGTH_SHORT).show()
                         } else if (themeConfig.relayEnabled && relayState == RelayConnectionState.CONNECTED) {
                             if (readyAtt.sizeBytes > RelayClient.MAX_DIRECT_FILE_BYTES) {
                                 updateTransferProgress(chat.id, msgId, null, null)
@@ -524,7 +536,7 @@ fun VoltMessengerApp(
                             } else {
                                 val ok = relayClient.sendDirectFile(pid, msgId, text, readyAtt) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
                                 updateTransferProgress(chat.id, msgId, null, null)
-                                if (!ok) Toast.makeText(context, "Не удалось отправить файл через облако", Toast.LENGTH_SHORT).show()
+                                if (ok) triggerAirdropFor(chat.id) else Toast.makeText(context, "Не удалось отправить файл через облако", Toast.LENGTH_SHORT).show()
                             }
                         } else {
                             updateTransferProgress(chat.id, msgId, null, null)
@@ -553,6 +565,7 @@ fun VoltMessengerApp(
                             relayClient.sendRoomFile(chat.id, chat.title, false, msgId, text, readyAtt) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
                         }
                         updateTransferProgress(chat.id, msgId, null, null)
+                        triggerAirdropFor(chat.id)
                     } else {
                         lanPeers.forEach { peer -> lanMessenger.sendTextMessage(peer, msgId, text, groupId = groupId, groupName = chat.title) }
                         if (themeConfig.relayEnabled) relayClient.sendRoomText(chat.id, chat.title, false, msgId, text)
@@ -573,6 +586,7 @@ fun VoltMessengerApp(
                             relayClient.sendRoomFile(chat.id, chat.title, true, msgId, text, readyAtt) { p, mbps -> scope.launch { updateTransferProgress(chat.id, msgId, if (p >= 1f) null else p, mbps) } }
                         }
                         updateTransferProgress(chat.id, msgId, null, null)
+                        triggerAirdropFor(chat.id)
                     } else {
                         lanPeers.forEach { peer -> lanMessenger.sendTextMessage(peer, msgId, text, channelId = chId, channelName = chat.title) }
                         if (themeConfig.relayEnabled) relayClient.sendRoomText(chat.id, chat.title, true, msgId, text)
@@ -627,6 +641,7 @@ fun VoltMessengerApp(
             voicePlayback = voicePlayback,
             aiSystemPrompt = themeConfig.aiSystemPrompt,
             showBackButton = showBack,
+            airdropTriggerTick = completedTransferTicks[chat.id] ?: 0,
             availableForwardChats = allChats.filter { it.id != chat.id },
             onBack = { route = AppRoute.List },
             onPickAttachmentMeta = { uri -> storage.readAttachmentMeta(uri) },
