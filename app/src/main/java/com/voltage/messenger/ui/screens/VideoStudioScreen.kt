@@ -9,6 +9,14 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -107,6 +115,18 @@ fun IncomingStudioBanner(
     onAccept: () -> Unit,
     onDecline: () -> Unit
 ) {
+    var visible by remember(invite.roomId) { mutableStateOf(false) }
+    LaunchedEffect(invite.roomId) {
+        delay(190L)
+        visible = true
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(spring(dampingRatio = 0.78f, stiffness = 260f)) { -it } +
+            scaleIn(spring(dampingRatio = 0.80f, stiffness = 280f), initialScale = 0.88f) +
+            fadeIn(tween(240)),
+        exit = slideOutVertically(tween(180)) { -it } + fadeOut(tween(160))
+    ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -155,6 +175,7 @@ fun IncomingStudioBanner(
                 )
             }
         }
+    }
     }
 }
 

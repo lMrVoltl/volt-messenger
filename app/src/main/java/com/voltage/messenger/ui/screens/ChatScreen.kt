@@ -12,7 +12,11 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -53,7 +57,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -166,6 +170,7 @@ import com.voltage.messenger.model.ChatType
 import com.voltage.messenger.model.PollData
 import com.voltage.messenger.model.ReplyPreview
 import com.voltage.messenger.ui.theme.AppSurface
+import com.voltage.messenger.ui.theme.BottomUpCascadeItem
 import com.voltage.messenger.ui.theme.LocalThemeConfig
 import com.voltage.messenger.ui.theme.chatWallpaperBrush
 import com.voltage.messenger.ui.theme.outgoingBubbleBrush
@@ -616,9 +621,17 @@ fun ChatScreen(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(filteredMessages, key = { it.id }) { msg ->
+                itemsIndexed(filteredMessages, key = { _, it -> it.id }) { idx, msg ->
                     val isSelected = msg.id in multiSelectedIds
                     val isHighlightedInMenu = menuMessages.any { it.id == msg.id }
+                    val fromBottom = (filteredMessages.lastIndex - idx).coerceAtLeast(0)
+                    BottomUpCascadeItem(
+                        indexFromBottom = fromBottom,
+                        stepDelayMs = 34L,
+                        travelPx = 46f,
+                        animKey = msg.id,
+                        modifier = Modifier.animateItem()
+                    ) {
                     SwipeableMessageBubble(
                         message = msg,
                         maxBubbleWidthDp = if (isFloatingWindow) 205 else 300,
@@ -652,6 +665,7 @@ fun ChatScreen(
                         onOpenImage = { path -> fullScreenImagePath = path },
                         onOpenFile = { att -> openAttachmentFile(context, att) }
                     )
+                    }
                 }
             }
 
@@ -675,6 +689,7 @@ fun ChatScreen(
                             pendingAttachment != null -> "Готово к отправке"
                             else -> null
                         }
+                        AnimatedVisibility(visible = bannerTitle != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         if (bannerTitle != null) {
                             Row(
                                 modifier = Modifier
@@ -698,6 +713,7 @@ fun ChatScreen(
                                     Icon(Icons.Rounded.Close, contentDescription = "Отмена", modifier = Modifier.size(16.dp))
                                 }
                             }
+                        }
                         }
 
                         if (isRecordingVoice) {
@@ -748,23 +764,31 @@ fun ChatScreen(
 
                                 Spacer(Modifier.width(4.dp))
 
-                                when {
-                                    isAiGenerating && chat.type == ChatType.AI -> {
-                                        IconButton(onClick = onStopAi) {
+                                val actionMode = when {
+                                    isAiGenerating && chat.type == ChatType.AI -> 0
+                                    editingMessage != null -> 1
+                                    inputText.isNotBlank() || pendingAttachment != null -> 2
+                                    else -> 3
+                                }
+                                AnimatedContent(
+                                    targetState = actionMode,
+                                    transitionSpec = {
+                                        (scaleIn(spring(dampingRatio = 0.72f, stiffness = 460f), initialScale = 0.65f) + fadeIn(tween(140))) togetherWith
+                                            (scaleOut(tween(110), targetScale = 0.65f) + fadeOut(tween(110)))
+                                    },
+                                    label = "sendMicSwitch"
+                                ) { mode ->
+                                    when (mode) {
+                                        0 -> IconButton(onClick = onStopAi) {
                                             Icon(Icons.Rounded.Stop, contentDescription = "Стоп", tint = scheme.error)
                                         }
-                                    }
-                                    inputText.isNotBlank() || pendingAttachment != null || editingMessage != null -> {
-                                        IconButton(onClick = { triggerSend() }) {
-                                            Icon(
-                                                if (editingMessage != null) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.Send,
-                                                contentDescription = "Отправить",
-                                                tint = scheme.primary
-                                            )
+                                        1 -> IconButton(onClick = { triggerSend() }) {
+                                            Icon(Icons.Rounded.Check, contentDescription = "Сохранить", tint = scheme.primary)
                                         }
-                                    }
-                                    else -> {
-                                        IconButton(onClick = {
+                                        2 -> IconButton(onClick = { triggerSend() }) {
+                                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Отправить", tint = scheme.primary)
+                                        }
+                                        else -> IconButton(onClick = {
                                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                                 isRecordingVoice = onStartVoiceRecord()
                                             } else {

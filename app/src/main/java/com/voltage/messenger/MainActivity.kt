@@ -98,6 +98,7 @@ import com.voltage.messenger.ui.screens.FloatingChatWindow
 import com.voltage.messenger.ui.screens.IncomingStudioBanner
 import com.voltage.messenger.ui.screens.VideoStudioScreen
 import com.voltage.messenger.ui.screens.SettingsScreen
+import com.voltage.messenger.ui.theme.TopDownIncomingWaveOverlay
 import com.voltage.messenger.ui.theme.VoltMessengerTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
@@ -1107,8 +1108,17 @@ fun VoltMessengerApp(
             }
         }
 
+        val incomingWaveTrigger: Any? = when {
+            studioState.incomingInvite != null -> "studio_${studioState.incomingInvite?.roomId}"
+            callState.status == CallStatus.INCOMING -> "call_${callState.peerId}_${callState.peerName}"
+            else -> null
+        }
+        Box(modifier = Modifier.fillMaxSize().zIndex(75f)) {
+            TopDownIncomingWaveOverlay(triggerKey = incomingWaveTrigger)
+        }
+
         studioState.incomingInvite?.let { inv ->
-            Box(modifier = Modifier.fillMaxSize().zIndex(70f), contentAlignment = Alignment.TopCenter) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(76f), contentAlignment = Alignment.TopCenter) {
                 IncomingStudioBanner(
                     invite = inv,
                     onAccept = { videoStudioManager.acceptIncomingInvite() },
@@ -1133,7 +1143,9 @@ fun VoltMessengerApp(
         AnimatedVisibility(
             modifier = Modifier.zIndex(60f),
             visible = callState.status != CallStatus.IDLE,
-            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 300f)) { it } + fadeIn(tween(220)),
+            enter = slideInVertically(spring(dampingRatio = 0.80f, stiffness = 250f)) { if (callState.status == CallStatus.INCOMING) -it / 2 else it } +
+                scaleIn(spring(dampingRatio = 0.82f, stiffness = 260f), initialScale = 0.92f) +
+                fadeIn(tween(260, delayMillis = if (callState.status == CallStatus.INCOMING) 170 else 0)),
             exit = slideOutVertically(spring(dampingRatio = 0.88f, stiffness = 340f)) { it } + fadeOut(tween(180))
         ) {
             CallOverlay(

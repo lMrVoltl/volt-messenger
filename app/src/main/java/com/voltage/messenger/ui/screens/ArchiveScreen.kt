@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.voltage.messenger.model.ChatMessage
 import com.voltage.messenger.model.ChatRoom
 import com.voltage.messenger.ui.theme.AppSurface
+import com.voltage.messenger.ui.theme.BottomUpCascadeItem
 
 @Composable
 fun ArchiveBannerBar(
@@ -117,8 +118,10 @@ fun ArchiveScreen(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(archivedChats, key = { it.id }) { chat ->
+                itemsIndexed(archivedChats, key = { _, it -> it.id }) { idx, chat ->
                     val lastMsg = messagesByChat[chat.id]?.lastOrNull()
+                    val fromBottom = (archivedChats.lastIndex - idx).coerceAtLeast(0)
+                    BottomUpCascadeItem(indexFromBottom = fromBottom, stepDelayMs = 45L, animKey = chat.id, modifier = Modifier.animateItem()) {
                     AppSurface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -153,6 +156,7 @@ fun ArchiveScreen(
                                 Icon(Icons.Rounded.Unarchive, contentDescription = "Вернуть из архива", tint = scheme.primary)
                             }
                         }
+                    }
                     }
                 }
             }
