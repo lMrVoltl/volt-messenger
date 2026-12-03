@@ -887,7 +887,19 @@ fun VoltMessengerApp(
                     fontScale = baseDensity.fontScale
                 )
                 CompositionLocalProvider(LocalDensity provides compactDensity) {
-                    if (route is AppRoute.Settings) {
+                    if (route is AppRoute.Archive) {
+                        ArchiveScreen(
+                            archivedChats = allChats.filter { it.id in archivedChats },
+                            messagesByChat = messagesByChat,
+                            onOpenChat = { clicked ->
+                                unreadCounts[clicked.id] = 0
+                                selectedChatId = clicked.id
+                                route = AppRoute.Chat(clicked.id)
+                            },
+                            onUnarchive = { cid -> toggleArchiveChat(cid) },
+                            onBack = { route = AppRoute.List }
+                        )
+                    } else if (route is AppRoute.Settings) {
                         SettingsScreen(
                             config = themeConfig,
                             nickname = nickname,

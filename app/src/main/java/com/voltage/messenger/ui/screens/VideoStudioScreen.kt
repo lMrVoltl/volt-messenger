@@ -215,19 +215,21 @@ fun VideoStudioScreen(
     ) {
         // 1. Основная сцена (видео / экран / добавленное изображение / доска для рисования)
         Box(modifier = Modifier.fillMaxSize()) {
+            val sharedImg = state.sharedImage
+            val focusedFrame = focusedParticipant?.lastFrame
             when {
-                state.sharedImage != null -> {
+                sharedImg != null -> {
                     Image(
-                        bitmap = state.sharedImage,
+                        bitmap = sharedImg,
                         contentDescription = "Изображение на сцене",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                focusedParticipant?.lastFrame != null -> {
+                focusedFrame != null -> {
                     Image(
-                        bitmap = focusedParticipant.lastFrame,
-                        contentDescription = focusedParticipant.name,
+                        bitmap = focusedFrame,
+                        contentDescription = focusedParticipant?.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -450,8 +452,9 @@ fun VideoStudioScreen(
                             border = BorderStroke(if (isFocused) 2.dp else 1.dp, if (isFocused) scheme.primary else Color.White.copy(alpha = 0.2f))
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
-                                if (p.lastFrame != null) {
-                                    Image(p.lastFrame, contentDescription = p.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                val pFrame = p.lastFrame
+                                if (pFrame != null) {
+                                    Image(pFrame, contentDescription = p.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 } else {
                                     Text(
                                         p.name.take(1).uppercase(),
