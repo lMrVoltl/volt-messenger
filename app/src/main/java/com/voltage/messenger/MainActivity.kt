@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -71,6 +72,8 @@ import com.voltage.messenger.core.ai.AiChatMessage
 import com.voltage.messenger.core.ai.VoltAiAssistant
 import com.voltage.messenger.core.ai.VoltAiClient
 import com.voltage.messenger.core.ai.VoltAiStatus
+import com.voltage.messenger.core.media.VOLT_STUDIO_SIGNAL_PREFIX
+import com.voltage.messenger.core.media.VideoStudioManager
 import com.voltage.messenger.core.media.VoiceAudioManager
 import com.voltage.messenger.core.network.IncomingLanEvent
 import com.voltage.messenger.core.network.LanMessenger
@@ -89,7 +92,11 @@ import com.voltage.messenger.model.ReplyPreview
 import com.voltage.messenger.ui.screens.CallOverlay
 import com.voltage.messenger.ui.screens.ChatListScreen
 import com.voltage.messenger.ui.screens.ChatScreen
+import com.voltage.messenger.ui.screens.ArchiveBannerBar
+import com.voltage.messenger.ui.screens.ArchiveScreen
 import com.voltage.messenger.ui.screens.FloatingChatWindow
+import com.voltage.messenger.ui.screens.IncomingStudioBanner
+import com.voltage.messenger.ui.screens.VideoStudioScreen
 import com.voltage.messenger.ui.screens.SettingsScreen
 import com.voltage.messenger.ui.theme.VoltMessengerTheme
 import kotlinx.coroutines.Job
@@ -124,6 +131,7 @@ private sealed interface AppRoute {
     data object List : AppRoute
     data class Chat(val chatId: String) : AppRoute
     data object Settings : AppRoute
+    data object Archive : AppRoute
 }
 
 class MainActivity : ComponentActivity() {
@@ -201,6 +209,8 @@ fun VoltMessengerApp(
         }
     }
 
+    var archivedChats by remember { mutableStateOf(storage.loadArchivedChats()) }
+    fun toggleArchiveChat(cid: String) { archivedChats = if (cid in archivedChats) archivedChats - cid else archivedChats + cid; storage.saveArchivedChats(archivedChats) }
     val initialPins = remember { storage.loadPins() }
     var pinnedChats by remember {
         mutableStateOf(if (initialPins.first.isEmpty()) setOf(CHAT_ID_SAVED, CHAT_ID_AI, "grp_$GROUP_ID_ROOM_ALL") else initialPins.first)
@@ -287,6 +297,10 @@ fun VoltMessengerApp(
                 }
             }
 
+            if (ev.text.startsWith(VOLT_STUDIO_SIGNAL_PREFIX)) {
+                videoStudioRef[0]?.handleIncomingSignal(ev.peerId, ev.senderName, ev.text)
+                return@launch
+            }
             when {
                 ev.reactionEmoji != null -> applyRemoteReaction(chatId, ev.messageId, ev.reactionEmoji, ev.reactionDelta)
                 ev.pollVoteOption != null -> applyRemotePollVote(chatId, ev.messageId, ev.pollVoteOption, ev.pollVoteDelta)
@@ -344,6 +358,8 @@ fun VoltMessengerApp(
         RelayClient(context, storage, myShortId, nickname, serverName, onEvent = { handleIncomingNetworkEvent(it) })
     }
 
+    val videoStudioRef = remember { arrayOfNulls<VideoStudioManager>(1) }
+
     val lanPeers by lanMessenger.peers.collectAsState()
     val isLanActive by lanMessenger.isLanActive.collectAsState()
     val lanPort by lanMessenger.localPort.collectAsState()
@@ -352,6 +368,40 @@ fun VoltMessengerApp(
 
     val relayState by relayClient.state.collectAsState()
     val relayPeers by relayClient.onlinePeers.collectAsState()
+
+    val videoStudioManager = remember {
+        VideoStudioManager(
+            context = context,
+            myId = myShortId,
+            getNickname = { nickname },
+            onSendSignal = { targetChatId, explicitPeerId, payload ->
+                scope.launch {
+                    val sigId = UUID.randomUUID().toString()
+                    when {
+                        explicitPeerId != null || targetChatId.startsWith("lan_") -> {
+                            val pid = explicitPeerId ?: targetChatId.removePrefix("lan_")
+                            val peer = lanMessenger.peers.value.firstOrNull { it.id == pid }
+                            val sentLan = peer != null && lanMessenger.sendTextMessage(peer, sigId, payload)
+                            if (!sentLan && themeConfig.relayEnabled) relayClient.sendDirectText(pid, sigId, payload)
+                        }
+                        targetChatId.startsWith("grp_") -> {
+                            val gid = targetChatId.removePrefix("grp_")
+                            val gname = knownGroups[gid] ?: "Группа"
+                            lanMessenger.peers.value.forEach { lanMessenger.sendTextMessage(it, sigId, payload, groupId = gid, groupName = gname) }
+                            if (themeConfig.relayEnabled) relayClient.sendRoomText(targetChatId, gname, false, sigId, payload)
+                        }
+                        targetChatId.startsWith("ch_") -> {
+                            val cid = targetChatId.removePrefix("ch_")
+                            val cname = knownChannels[cid]?.title ?: "Канал"
+                            lanMessenger.peers.value.forEach { lanMessenger.sendTextMessage(it, sigId, payload, channelId = cid, channelName = cname) }
+                            if (themeConfig.relayEnabled) relayClient.sendRoomText(targetChatId, cname, true, sigId, payload)
+                        }
+                    }
+                }
+            }
+        ).also { videoStudioRef[0] = it }
+    }
+    val studioState by videoStudioManager.state.collectAsState()
 
     LaunchedEffect(themeConfig.relayEnabled, themeConfig.relayUrl) {
         relayClient.configure(themeConfig.relayEnabled, themeConfig.relayUrl, nickname, serverName)
@@ -364,7 +414,7 @@ fun VoltMessengerApp(
 
     DisposableEffect(Unit) {
         lanMessenger.start()
-        onDispose { lanMessenger.destroy(); relayClient.destroy(); voiceManager.destroy() }
+        onDispose { videoStudioManager.destroy(); lanMessenger.destroy(); relayClient.destroy(); voiceManager.destroy() }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -601,8 +651,19 @@ fun VoltMessengerApp(
 
     @Composable
     fun RenderChatList(onSelectChat: (ChatRoom) -> Unit) {
+        val visibleChats = remember(allChats, archivedChats) { allChats.filter { it.id !in archivedChats } }
+        val archivedOnly = remember(allChats, archivedChats) { allChats.filter { it.id in archivedChats } }
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (archivedOnly.isNotEmpty()) {
+                ArchiveBannerBar(
+                    archivedCount = archivedOnly.size,
+                    unreadTotal = archivedOnly.sumOf { it.unreadCount },
+                    onClick = { route = AppRoute.Archive }
+                )
+            }
+            Box(modifier = Modifier.weight(1f)) {
         ChatListScreen(
-            chats = allChats,
+            chats = visibleChats,
             messagesByChat = messagesByChat,
             aiStatus = aiStatus,
             isLanActive = isLanActive || relayState == RelayConnectionState.CONNECTED,
@@ -631,6 +692,8 @@ fun VoltMessengerApp(
             onOpenAiClick = { unreadCounts[CHAT_ID_AI] = 0; selectedChatId = CHAT_ID_AI; route = AppRoute.Chat(CHAT_ID_AI) },
             onOpenSavedClick = { unreadCounts[CHAT_ID_SAVED] = 0; selectedChatId = CHAT_ID_SAVED; route = AppRoute.Chat(CHAT_ID_SAVED) }
         )
+            }
+        }
     }
 
     @Composable
@@ -767,6 +830,14 @@ fun VoltMessengerApp(
                         else -> Unit
                     }
                 }
+            },
+            isArchived = chat.id in archivedChats,
+            onToggleArchive = {
+                toggleArchiveChat(chat.id)
+                Toast.makeText(context, if (chat.id in archivedChats) "Перемещено в архив" else "Возвращено из архива", Toast.LENGTH_SHORT).show()
+            },
+            onStartVideoStudio = { isStream ->
+                videoStudioManager.startSession(chat.id, chat.title, isStream)
             },
             onStartAudioCall = {
                 val peer = lanPeers.firstOrNull { "lan_${it.id}" == chat.id }
@@ -952,6 +1023,18 @@ fun VoltMessengerApp(
                             route = AppRoute.Chat(clicked.id)
                         }
 
+                        is AppRoute.Archive -> ArchiveScreen(
+                            archivedChats = allChats.filter { it.id in archivedChats },
+                            messagesByChat = messagesByChat,
+                            onOpenChat = { clicked ->
+                                unreadCounts[clicked.id] = 0
+                                selectedChatId = clicked.id
+                                route = AppRoute.Chat(clicked.id)
+                            },
+                            onUnarchive = { cid -> toggleArchiveChat(cid) },
+                            onBack = { route = AppRoute.List }
+                        )
+
                         is AppRoute.Settings -> SettingsScreen(
                             config = themeConfig,
                             nickname = nickname,
@@ -1008,6 +1091,29 @@ fun VoltMessengerApp(
                     }
                 )
             }
+        }
+
+        studioState.incomingInvite?.let { inv ->
+            Box(modifier = Modifier.fillMaxSize().zIndex(70f), contentAlignment = Alignment.TopCenter) {
+                IncomingStudioBanner(
+                    invite = inv,
+                    onAccept = { videoStudioManager.acceptIncomingInvite() },
+                    onDecline = { videoStudioManager.declineIncomingInvite() }
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            modifier = Modifier.zIndex(80f),
+            visible = studioState.isActive,
+            enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.96f),
+            exit = fadeOut(tween(180))
+        ) {
+            VideoStudioScreen(
+                state = studioState,
+                manager = videoStudioManager,
+                invitableChats = allChats
+            )
         }
 
         AnimatedVisibility(

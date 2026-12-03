@@ -32,6 +32,7 @@ class ChatStorage(private val context: Context) {
     private val groupsFile = File(context.filesDir, "known_groups_v1.json")
     private val channelsFile = File(context.filesDir, "known_channels_v1.json")
     private val pinsFile = File(context.filesDir, "pins_v1.json")
+    private val archiveFile = File(context.filesDir, "archive_v1.json")
     val attachmentsDir = File(context.filesDir, "attachments").apply { mkdirs() }
 
     fun getDeviceId(): String {
@@ -309,6 +310,20 @@ class ChatStorage(private val context: Context) {
             }
         } catch (_: Exception) {}
         return result
+    }
+
+    fun saveArchivedChats(archived: Set<String>) {
+        try {
+            archiveFile.writeText(JSONArray().apply { archived.forEach { put(it) } }.toString())
+        } catch (_: Exception) {}
+    }
+
+    fun loadArchivedChats(): Set<String> {
+        if (!archiveFile.exists()) return emptySet()
+        return try {
+            val arr = JSONArray(archiveFile.readText())
+            buildSet { for (i in 0 until arr.length()) add(arr.optString(i)) }
+        } catch (_: Exception) { emptySet() }
     }
 
     fun savePins(pinnedChats: Set<String>, pinnedMessages: Map<String, String>) {

@@ -71,7 +71,11 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -179,6 +183,9 @@ fun ChatScreen(
     onVotePoll: (ChatMessage, Int) -> Unit,
     onToggleReaction: (ChatMessage, String) -> Unit,
     onStartAudioCall: () -> Unit,
+    isArchived: Boolean = false,
+    onToggleArchive: (() -> Unit)? = null,
+    onStartVideoStudio: ((Boolean) -> Unit)? = null,
     onSendMessage: (String, ReplyPreview?, AttachmentInfo?) -> Unit,
     onStopAi: () -> Unit,
     onDeleteMessage: (ChatMessage) -> Unit,
@@ -394,9 +401,26 @@ fun ChatScreen(
                         IconButton(onClick = { isSearchOpen = true }) {
                             Icon(Icons.Rounded.Search, contentDescription = "Поиск")
                         }
+                        if (onStartVideoStudio != null && chat.type != ChatType.AI) {
+                            val isStreamDefault = chat.type == ChatType.CHANNEL_LAN
+                            IconButton(onClick = { onStartVideoStudio(isStreamDefault) }) {
+                                Icon(
+                                    if (isStreamDefault) Icons.Rounded.LiveTv else Icons.Rounded.Videocam,
+                                    contentDescription = if (isStreamDefault) "Начать стрим" else "Видеозвонок"
+                                )
+                            }
+                        }
                         if (chat.type == ChatType.LOCAL_LAN && chat.peerHost != null) {
                             IconButton(onClick = onStartAudioCall) {
-                                Icon(Icons.Rounded.Call, contentDescription = "Позвонить")
+                                Icon(Icons.Rounded.Call, contentDescription = "Аудиозвонок")
+                            }
+                        }
+                        if (onToggleArchive != null) {
+                            IconButton(onClick = onToggleArchive) {
+                                Icon(
+                                    if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                    contentDescription = if (isArchived) "Из архива" else "В архив"
+                                )
                             }
                         }
                         if (chat.type == ChatType.AI) {
@@ -459,6 +483,7 @@ fun ChatScreen(
                 items(filteredMessages, key = { it.id }) { msg ->
                     SwipeableMessageBubble(
                         message = msg,
+                        maxBubbleWidthDp = if (isFloatingWindow) 205 else 300,
                         showSenderName = !msg.isFromMe && (chat.type == ChatType.GROUP_LAN || chat.type == ChatType.CHANNEL_LAN),
                         voicePlayback = voicePlayback,
                         onTap = { selectedMessage = msg },
@@ -808,6 +833,7 @@ fun ChatScreen(
 @Composable
 private fun SwipeableMessageBubble(
     message: ChatMessage,
+    maxBubbleWidthDp: Int = 300,
     showSenderName: Boolean,
     voicePlayback: VoicePlaybackState,
     onTap: () -> Unit,
@@ -873,7 +899,7 @@ private fun SwipeableMessageBubble(
 
             Box(
                 modifier = Modifier
-                    .widthIn(min = 76.dp, max = 300.dp)
+                    .widthIn(min = 76.dp, max = maxBubbleWidthDp.dp)
                     .clip(bubbleShape)
                     .then(
                         if (message.isFromMe) Modifier.background(outgoingBubbleBrush(cfg.bubbleGradient, scheme))
