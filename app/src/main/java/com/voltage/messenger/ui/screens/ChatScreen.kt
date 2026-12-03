@@ -276,7 +276,7 @@ fun ChatScreen(
             val buffer = StringBuilder()
             var lastUi = 0L
             VoltAiClient.streamCompletion(
-                messages = listOf(AiChatMessage("user", prompt, firstImagePath)),
+                history = listOf(AiChatMessage("user", prompt, firstImagePath)),
                 systemPrompt = aiSystemPrompt
             ).catch { e ->
                 buffer.append("Нет связи с сервером Volt AI (${e.message ?: "выключен"}). Включи локальный сервер в приложении Volt AI.")
@@ -514,7 +514,12 @@ fun ChatScreen(
                                     )
                                     Text(
                                         text = if (chat.type == ChatType.AI) {
-                                            if (isAiGenerating) "Volt AI печатает..." else aiStatus.title
+                                            if (isAiGenerating) "Volt AI печатает..." else when (aiStatus) {
+                                                VoltAiStatus.READY -> "Локальный ИИ готов"
+                                                VoltAiStatus.CHECKING -> "Проверка Volt AI..."
+                                                VoltAiStatus.SERVER_OFFLINE -> "Сервер Volt AI выключен"
+                                                else -> "Volt AI"
+                                            }
                                         } else chat.subtitle,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (chat.isOnline) scheme.primary else scheme.onSurfaceVariant,
