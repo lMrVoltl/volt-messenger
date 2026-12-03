@@ -280,6 +280,8 @@ fun VoltMessengerApp(
         persistAll()
     }
 
+    val videoStudioRef = remember { arrayOfNulls<VideoStudioManager>(1) }
+
     fun handleIncomingNetworkEvent(ev: IncomingLanEvent) {
         scope.launch {
             val chatId = when {
@@ -358,7 +360,6 @@ fun VoltMessengerApp(
         RelayClient(context, storage, myShortId, nickname, serverName, onEvent = { handleIncomingNetworkEvent(it) })
     }
 
-    val videoStudioRef = remember { arrayOfNulls<VideoStudioManager>(1) }
 
     val lanPeers by lanMessenger.peers.collectAsState()
     val isLanActive by lanMessenger.isLanActive.collectAsState()
